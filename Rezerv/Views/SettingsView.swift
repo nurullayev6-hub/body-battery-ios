@@ -70,7 +70,9 @@ struct SettingsView: View {
                     let r = model.raw
                     LabeledContent(tr("Пульс, замеров", "Heart rate slots"), value: "\(r?.heartRate.compactMap { $0 }.count ?? 0)")
                     LabeledContent(tr("HRV, замеров за 8 дней", "HRV readings, 8 days"), value: "\(r?.hrv.count ?? 0)")
-                    LabeledContent(tr("HRV, дней за 90", "HRV days of 90"), value: "\(model.history?.days.filter { $0.hrv != nil }.count ?? 0)")
+                    LabeledContent(tr("HRV, дней за год", "HRV days, 1 year"), value: "\(model.history?.days.filter { $0.hrv != nil }.count ?? 0)")
+                    LabeledContent(tr("HRV из Здоровья при обновлении", "HRV from Health, last refresh"), value: "\(HRVStore.shared.lastFresh)")
+                    LabeledContent(tr("HRV сохранено на телефоне", "HRV saved on phone"), value: "\(HRVStore.shared.count)")
                     LabeledContent(tr("Ночей со сном", "Nights with sleep"), value: "\(r?.sleepWindows.compactMap { $0 }.count ?? 0)")
                     LabeledContent(tr("Пульс покоя, дней", "Resting HR days"), value: "\(r?.restingHR.compactMap { $0 }.count ?? 0)")
                     LabeledContent(tr("Тренировок за год", "Workouts, 1 year"), value: "\(model.history?.workouts.count ?? 0)")
