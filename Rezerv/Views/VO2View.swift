@@ -27,7 +27,7 @@ struct VO2View: View {
 
     private var current: some View {
         Card {
-            if let v = model.currentVO2 {
+            if let v = model.displayVO2 {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(alignment: .firstTextBaseline) {
                         Text(Fmt.one(v)).font(.system(size: 56, weight: .bold, design: .rounded))
@@ -35,10 +35,12 @@ struct VO2View: View {
                     }
                     Text(tr("Уровень: ", "Level: ") + VO2Engine.category(v, age: model.profile.age)).font(.headline).foregroundStyle(Palette.accent)
                     HStack {
-                        Stat(label: tr("Кардиофитнес Apple", "Apple Cardio Fitness"), value: appleLatest.map { Fmt.one($0) } ?? "—")
-                        Stat(label: tr("Пробежек в расчёте", "Runs used"), value: "\(model.runs.filter { $0.estimate.value != nil && model.endMinute - $0.workout.start <= 30 * 1440 }.count)")
+                        Stat(label: tr("Кардиофитнес Apple", "Apple Cardio Fitness"), value: model.appleVO2.map { Fmt.one($0) } ?? "—")
+                        Stat(label: tr("Оценка по пробежкам", "Estimate from runs"), value: model.currentVO2.map { Fmt.one($0) } ?? "—")
+                        Stat(label: tr("Беговой VDOT", "Running VDOT"), value: model.report?.best.map { Fmt.one($0.vdot) } ?? "—")
                     }
-                    Text(tr("Оценка по связи пульса и скорости на ровных участках пробежек за 30 дней. Свежие пробежки весят больше.", "Estimated from heart rate vs speed on steady parts of runs over 30 days. Recent runs weigh more."))
+                    Text(tr("Главное число — кардиофитнес Apple Watch (если есть за 60 дней). Оценка по пробежкам — по связи пульса и скорости на ровных участках за 30 дней. VDOT — по лучшему результату за 90 дней, по нему считаются прогнозы на дистанциях.",
+                            "The main number is Apple Watch Cardio Fitness (if measured in the last 60 days). The run estimate uses heart rate vs speed on steady parts of runs over 30 days. VDOT comes from your best result in 90 days and drives the race predictions."))
                         .font(.caption).foregroundStyle(.secondary)
                 }
             } else {
@@ -72,12 +74,12 @@ struct VO2View: View {
 
     private var races: some View {
         Card(title: tr("Прогноз на дистанциях", "Race predictions"),
-             subtitle: tr("VO2max — по формулам Дэниелса. Ригель — от лучшей пробежки за 90 дней.", "VO2max uses Daniels' formulas. Riegel scales your best run of the last 90 days.")) {
+             subtitle: tr("Оба прогноза — от лучшего результата за 90 дней: эквивалент Дэниелса по VDOT и формула Ригеля.", "Both use your best result in 90 days: Daniels' VDOT equivalent and Riegel's formula.")) {
             if let rep = model.report, rep.races.contains(where: { $0.daniels != nil || $0.riegel != nil }) {
                 Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
                     GridRow {
                         Text("").gridColumnAlignment(.leading)
-                        Text("VO2max").gridColumnAlignment(.trailing)
+                        Text(tr("Дэниелс", "Daniels")).gridColumnAlignment(.trailing)
                         Text(tr("Ригель", "Riegel")).gridColumnAlignment(.trailing)
                     }
                     .font(.caption).foregroundStyle(.secondary)
@@ -180,14 +182,16 @@ struct VO2View: View {
             2. Кислородная стоимость бега по скорости — уравнение Дэниелса–Гилберта.
             3. VO2max = (VO2 − 3,5) / доля резерва пульса + 3,5, медиана по минутам; при хорошей линейной связи добавляем экстраполяцию до макс. пульса.
             4. Итог — взвешенное среднее за 30 дней.
-            Прогноз Ригеля: T2 = T1 × (D2 / D1)^1,06 от пробежки с лучшим VDOT за 90 дней.
+            5. Оценки вне 20–80 считаются ошибкой данных и отбрасываются. Дистанция берётся только от одного источника (часов), иначе iPhone и часы удваивают скорость.
+            Прогнозы: VDOT лучшей пробежки за 90 дней → эквивалентное время по таблицам Дэниелса; Ригель: T2 = T1 × (D2 / D1)^1,06.
             Это оценка, а не лабораторный тест. Ошибка обычно 3–5 единиц.
             """, """
             1. We take minutes after a 10-minute warm-up where speed is steady (variation < 6%) and heart rate is 55–95% of reserve.
             2. Oxygen cost of running at that speed comes from the Daniels–Gilbert equation.
             3. VO2max = (VO2 − 3.5) / heart rate reserve fraction + 3.5, median over minutes; with a good linear fit we blend in an extrapolation to max HR.
             4. The result is a weighted 30-day average.
-            Riegel prediction: T2 = T1 × (D2 / D1)^1.06 from the run with the best VDOT in 90 days.
+            5. Estimates outside 20–80 are treated as data errors and skipped. Distance comes from one source only (the watch), otherwise iPhone plus watch doubles the speed.
+            Predictions: VDOT of your best run in 90 days → Daniels' equivalent time; Riegel: T2 = T1 × (D2 / D1)^1.06.
             This is an estimate, not a lab test. Typical error is 3–5 points.
             """))
             .font(.footnote).foregroundStyle(.secondary)

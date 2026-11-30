@@ -31,7 +31,9 @@
 
 ## TestFlight (платный аккаунт Apple Developer, Mac не нужен)
 
-Один раз, всё в браузере:
+**Аккаунт друга:** пошаговый чек-лист для друга и для вас в [docs/testflight-friend.md](docs/testflight-friend.md).
+
+Свой аккаунт, один раз, всё в браузере:
 
 1. Оформите [Apple Developer Program](https://developer.apple.com/programs/enroll/) (99 $ в год) и дождитесь письма об активации.
 2. **Team ID:** developer.apple.com → Account → Membership details → Team ID.

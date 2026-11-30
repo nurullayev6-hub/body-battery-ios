@@ -1,6 +1,7 @@
 name: TestFlight
 
-# Платный аккаунт Apple Developer. Секреты репозитория (Settings → Secrets and variables → Actions):
+# Платный аккаунт Apple Developer (можно чужой, например друга: см. docs/testflight-friend.md).
+# Mac не нужен, всё собирается здесь. Секреты репозитория (Settings → Secrets and variables → Actions):
 #   APPLE_TEAM_ID  — Team ID (developer.apple.com → Account → Membership details)
 #   BUNDLE_ID      — идентификатор приложения, например com.hasan.rezerv (App ID с включённым HealthKit)
 #   ASC_KEY_ID     — Key ID ключа App Store Connect API (доступ Admin)
@@ -10,6 +11,11 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
+
+# две сборки одновременно мешали бы друг другу с временным сертификатом
+concurrency:
+  group: testflight
+  cancel-in-progress: false
 
 jobs:
   testflight:
@@ -26,7 +32,12 @@ jobs:
         if: steps.check.outputs.ok == 'true'
       - name: Select Xcode
         if: steps.check.outputs.ok == 'true'
-        run: sudo xcode-select -s /Applications/Xcode_16.4.app || sudo xcode-select -s "$(ls -d /Applications/Xcode_16*.app | sort -V | tail -1)"
+        run: |
+          # App Store Connect принимает только сборки из Xcode 26 (iOS 26 SDK) и новее
+          X=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | grep -v -i beta | sort -V | tail -1)
+          [ -n "$X" ] || X=$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -1)
+          sudo xcode-select -s "$X"
+          xcodebuild -version
       - name: Generate project
         if: steps.check.outputs.ok == 'true'
         run: |

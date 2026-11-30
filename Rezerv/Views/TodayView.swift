@@ -103,7 +103,7 @@ struct TodayView: View {
                 }
                 GridRow {
                     Stat(label: "ACWR", value: rep.acwr.map { Fmt.two($0) } ?? "—")
-                    Stat(label: "VO2max", value: model.currentVO2.map { Fmt.one($0) } ?? "—")
+                    Stat(label: "VO2max", value: model.displayVO2.map { Fmt.one($0) } ?? "—")
                 }
             }
             Text(rep.formState.title + ". " + rep.formState.note).font(.caption).foregroundStyle(.secondary)
