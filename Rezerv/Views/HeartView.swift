@@ -11,6 +11,7 @@ struct HeartView: View {
                     if let s = model.summary(day: model.selectedDay) {
                         let pts = s.points.filter { $0.hr != nil }
                         overview(pts)
+                        hrvCard()
                         dayChart(pts)
                         byState(pts)
                         zones(pts)
@@ -35,6 +36,38 @@ struct HeartView: View {
                 Stat(label: tr("Средний", "Average"), value: hrs.isEmpty ? "—" : "\(Int(mean(hrs).rounded()))", unit: tr("уд/мин", "bpm"))
                 Stat(label: tr("Мин", "Min"), value: hrs.min().map { "\(Int($0))" } ?? "—")
                 Stat(label: tr("Макс", "Max"), value: hrs.max().map { "\(Int($0))" } ?? "—")
+            }
+        }
+    }
+
+    /// Замеры HRV (SDNN) за выбранный день и ночь перед ним
+    private func hrvCard() -> some View {
+        let k = model.selectedDay
+        let from = k * 1440, to = from + 1440
+        let day = (model.raw?.hrv ?? []).filter { $0.t >= from - 360 && $0.t < to }
+        let night = model.night(endingOn: k)?.hrvAvg
+        let base = model.profile.hrvBaseline
+        return Card(title: tr("Вариабельность пульса (HRV)", "Heart rate variability (HRV)"),
+                    subtitle: tr("SDNN по замерам Apple Watch, с 18:00 накануне", "SDNN from Apple Watch readings, since 6 PM the day before")) {
+            HStack {
+                Stat(label: tr("За ночь", "Overnight"), value: night.map { "\(Int($0.rounded()))" } ?? "—", unit: tr("мс", "ms"), color: Palette.sleep)
+                Stat(label: tr("За день", "Day average"), value: day.isEmpty ? "—" : "\(Int(mean(day.map(\.value)).rounded()))", unit: tr("мс", "ms"))
+                Stat(label: tr("Норма", "Baseline"), value: "\(Int(base.rounded()))", unit: tr("мс", "ms"))
+            }
+            if day.isEmpty {
+                Text(tr("За этот день в Здоровье нет замеров HRV. Apple Watch измеряет HRV сама несколько раз в день и ночью, если часы надеты; ещё один замер даёт приложение «Осознанность».",
+                        "No HRV readings in Health for this day. Apple Watch measures HRV on its own several times a day and at night while worn; the Mindfulness app adds a reading."))
+                    .font(.caption).foregroundStyle(.secondary)
+            } else {
+                Chart {
+                    ForEach(day, id: \.t) { h in
+                        PointMark(x: .value("Время", model.date(h.t)), y: .value("HRV", h.value))
+                            .foregroundStyle(Palette.sleep)
+                    }
+                    RuleMark(y: .value("Норма", base)).lineStyle(StrokeStyle(dash: [4])).foregroundStyle(.secondary)
+                }
+                .frame(height: 140)
+                Text(tr("Замеров: \(day.count)", "Readings: \(day.count)")).font(.caption).foregroundStyle(.secondary)
             }
         }
     }
