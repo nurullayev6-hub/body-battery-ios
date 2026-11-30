@@ -1,0 +1,105 @@
+name: Rezerv Cloud
+
+# Тестирует и разворачивает «Резерв Облако» (Cloudflare Worker + D1, бесплатный тариф):
+# приём данных из приложения и MCP-сервер для Claude.
+# Нужны три секрета репозитория: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, REZERV_TOKEN.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["cloud/**", ".github/workflows/deploy-cloud.yml"]
+  pull_request:
+    paths: ["cloud/**", ".github/workflows/deploy-cloud.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rezerv-cloud-deploy
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Tests
+        working-directory: cloud
+        run: npm test
+
+  deploy:
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      REZERV_TOKEN: ${{ secrets.REZERV_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check secrets
+        id: check
+        run: |
+          missing=""
+          [ -n "$CLOUDFLARE_API_TOKEN" ] || missing="$missing CLOUDFLARE_API_TOKEN"
+          [ -n "$CLOUDFLARE_ACCOUNT_ID" ] || missing="$missing CLOUDFLARE_ACCOUNT_ID"
+          [ -n "$REZERV_TOKEN" ] || missing="$missing REZERV_TOKEN"
+          if [ -n "$missing" ]; then
+            echo "::notice::Пропускаю деплой: нет секретов$missing. Инструкция: docs/cloud-sync.md"
+            echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if [ "${#REZERV_TOKEN}" -lt 16 ]; then
+            echo "::error::REZERV_TOKEN короче 16 символов. Скопируйте ключ из приложения Резерв (Настройки → Резерв Облако)."; exit 1
+          fi
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@v4
+        if: steps.check.outputs.skip == 'false'
+        with:
+          node-version: 22
+
+      - name: Install Wrangler
+        if: steps.check.outputs.skip == 'false'
+        run: npm i -g wrangler@4.20.0
+
+      - name: Database
+        if: steps.check.outputs.skip == 'false'
+        working-directory: cloud
+        run: |
+          id=$(wrangler d1 list --json | jq -r '.[] | select(.name=="rezerv") | .uuid' | head -1)
+          if [ -z "$id" ]; then
+            wrangler d1 create rezerv
+            id=$(wrangler d1 list --json | jq -r '.[] | select(.name=="rezerv") | .uuid' | head -1)
+          fi
+          test -n "$id"
+          sed -i "s/__D1_ID__/$id/" wrangler.toml
+          wrangler d1 execute rezerv --remote --yes --file schema.sql
+
+      - name: Deploy
+        if: steps.check.outputs.skip == 'false'
+        working-directory: cloud
+        run: |
+          set -o pipefail
+          wrangler deploy 2>&1 | tee deploy.log
+          printf '%s' "$REZERV_TOKEN" | wrangler secret put REZERV_TOKEN
+          url=$(grep -oE 'https://[a-zA-Z0-9.-]+\.workers\.dev' deploy.log | head -1)
+          {
+            echo "## Резерв Облако развёрнуто"
+            echo
+            echo "Адрес сервера (вставьте в приложение Резерв → Настройки → Резерв Облако):"
+            echo
+            echo "\`$url\`"
+            echo
+            echo "Адрес коннектора для Claude приложение покажет само: адрес сервера + /mcp/ + ключ."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Hint on failure
+        if: failure()
+        run: |
+          echo "::error::Если ошибка про workers.dev subdomain: откройте dash.cloudflare.com → Workers & Pages один раз (Cloudflare выдаст адрес *.workers.dev) и запустите workflow снова. Если 'Authentication error': у токена нет прав Workers Scripts: Edit и D1: Edit."
