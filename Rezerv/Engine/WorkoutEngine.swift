@@ -1,14 +1,15 @@
 import Foundation
 
-let hrZones: [(lo: Double, name: String, note: String)] = [
-    (0.5, "Зона 1", "восстановление"), (0.6, "Зона 2", "аэробная база"), (0.7, "Зона 3", "темп"),
-    (0.8, "Зона 4", "порог"), (0.9, "Зона 5", "максимум"),
-]
+var hrZones: [(lo: Double, name: String, note: String)] { [
+    (0.5, tr("Зона 1", "Zone 1"), tr("восстановление", "recovery")), (0.6, tr("Зона 2", "Zone 2"), tr("аэробная база", "aerobic base")),
+    (0.7, tr("Зона 3", "Zone 3"), tr("темп", "tempo")), (0.8, tr("Зона 4", "Zone 4"), tr("порог", "threshold")),
+    (0.9, tr("Зона 5", "Zone 5"), tr("максимум", "max")),
+] }
 
 func zoneIndex(_ hr: Double, maxHR: Double) -> Int {
     let p = hr / maxHR
     var z = -1
-    for (i, zz) in hrZones.enumerated() where p >= zz.lo { z = i }
+    for (i, lo) in [0.5, 0.6, 0.7, 0.8, 0.9].enumerated() where p >= lo { z = i }
     return z
 }
 
@@ -77,7 +78,8 @@ enum WorkoutEngine {
             }
         }
         if let k = w.kcal { kcal = k }
-        let effect = trimp < 25 ? "Восстановительная" : trimp < 55 ? "Поддерживающая" : trimp < 100 ? "Развивающая" : "Высокая нагрузка"
+        let effect = trimp < 25 ? tr("Восстановительная", "Recovery") : trimp < 55 ? tr("Поддерживающая", "Maintaining")
+            : trimp < 100 ? tr("Развивающая", "Improving") : tr("Высокая нагрузка", "Highly demanding")
         let cad: Double
         if !w.isBike { cad = st.reduce(0) { $0 + $1.cadence } / Double(max(1, st.count)) }
         else { let c = st.map(\.cadence).filter { $0 > 0 }; cad = mean(c) }
@@ -142,7 +144,7 @@ enum VO2Engine {
         let v = pts.filter(\.ok)
         var res = VO2Estimate(points: pts, valid: v.count)
         guard v.count >= minValidMin else {
-            res.reason = "мало устойчивых минут (\(v.count) из \(minValidMin))"
+            res.reason = tr("мало устойчивых минут (\(v.count) из \(minValidMin))", "too few steady minutes (\(v.count) of \(minValidMin))")
             return res
         }
         let ests = v.compactMap(\.est).sorted()
@@ -189,7 +191,8 @@ enum VO2Engine {
 
     static func category(_ v: Double, age: Int) -> String {
         // нормы для мужчин 30–39 (ACSM), как в демо
-        let norms: [(Double, String)] = [(0, "Низкий"), (35, "Ниже среднего"), (40, "Средний"), (44, "Хороший"), (49, "Отличный"), (54, "Превосходный")]
+        let norms: [(Double, String)] = [(0, tr("Низкий", "Poor")), (35, tr("Ниже среднего", "Below average")), (40, tr("Средний", "Average")),
+                                         (44, tr("Хороший", "Good")), (49, tr("Отличный", "Excellent")), (54, tr("Превосходный", "Superior"))]
         var c = norms[0].1
         for (lo, n) in norms where v >= lo { c = n }
         return c

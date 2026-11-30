@@ -8,10 +8,10 @@ enum SleepStage: String, Codable, CaseIterable {
 
     var title: String {
         switch self {
-        case .deep: return "Глубокий"
-        case .core: return "Основной"
+        case .deep: return tr("Глубокий", "Deep")
+        case .core: return tr("Основной", "Core")
         case .rem: return "REM"
-        case .awake: return "Бодрствование"
+        case .awake: return tr("Бодрствование", "Awake")
         }
     }
 }
@@ -22,8 +22,12 @@ struct Profile: Codable, Equatable {
     var restingHR: Double = 56
     var hrvBaseline: Double = 48
     var maxHR: Double = 186
+    var female: Bool = false
+    /// Пульс на пороге (LTHR). 0 — оценка 88% от максимального.
+    var lthr: Double = 0
 
     var hrReserve: Double { max(20, maxHR - restingHR) }
+    var thresholdHR: Double { lthr > 0 ? lthr : (0.88 * maxHR).rounded() }
 }
 
 struct SleepWindow: Equatable {
@@ -91,13 +95,13 @@ enum ActivityKind: String, Codable {
 
     var title: String {
         switch self {
-        case .nodata: return "Нет данных"
-        case .sleep: return "Сон"
-        case .activity: return "Активность"
-        case .rest: return "Отдых"
-        case .low: return "Низкий стресс"
-        case .med: return "Средний стресс"
-        case .high: return "Высокий стресс"
+        case .nodata: return tr("Нет данных", "No data")
+        case .sleep: return tr("Сон", "Sleep")
+        case .activity: return tr("Активность", "Activity")
+        case .rest: return tr("Отдых", "Rest")
+        case .low: return tr("Низкий стресс", "Low stress")
+        case .med: return tr("Средний стресс", "Medium stress")
+        case .high: return tr("Высокий стресс", "High stress")
         }
     }
 }
@@ -154,4 +158,56 @@ struct Night {
 struct EnergyResult {
     var series: [EnergyPoint]
     var nights: [Night?]
+}
+
+// MARK: - История для тренировочной аналитики (180 дней тренировок, 90 дней показателей)
+
+enum SportGroup: String, Codable, CaseIterable {
+    case run, ride, walk, swim, strength, team, other
+
+    var title: String {
+        switch self {
+        case .run: return tr("Бег", "Running")
+        case .ride: return tr("Велосипед", "Cycling")
+        case .walk: return tr("Ходьба", "Walking")
+        case .swim: return tr("Плавание", "Swimming")
+        case .strength: return tr("Силовые", "Strength")
+        case .team: return tr("Игровые", "Team sports")
+        case .other: return tr("Другое", "Other")
+        }
+    }
+}
+
+/// Тренировка для расчёта нагрузки: поминутный пульс без привязки к профилю,
+/// чтобы TRIMP и зоны пересчитывались при смене макс. пульса или порога.
+struct LoadWorkout: Codable, Identifiable, Equatable {
+    var id: UUID
+    var start: Date
+    var minutes: Int
+    var activity: UInt       // HKWorkoutActivityType.rawValue
+    var group: SportGroup
+    var hr: [Int]            // средний пульс по минутам, 0 — нет замера
+    var distance: Double     // м
+    var kcal: Double?
+
+    var hasHR: Bool { hr.contains { $0 > 0 } }
+}
+
+/// Показатели одного дня. Сон — ночь, закончившаяся утром этого дня.
+struct DailyHealth: Codable, Equatable {
+    var date: Date
+    var rhr: Double?
+    var hrv: Double?          // SDNN, мс, по возможности за ночь
+    var sleepMin: Double?     // минуты сна в основной ночной сессии
+    var sleepOnset: Double?   // время засыпания, минуты от 18:00 предыдущего дня
+    var resp: Double?         // дыхание во сне/за день, вдох/мин
+}
+
+struct TrainingHistory {
+    static let workoutDays = 180
+    static let healthDays = 90
+
+    var today: Date               // полночь сегодняшнего дня
+    var workouts: [LoadWorkout]   // по возрастанию даты
+    var days: [DailyHealth]       // healthDays штук, последний — сегодня
 }

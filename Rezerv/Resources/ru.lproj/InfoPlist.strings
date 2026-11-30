@@ -1,0 +1,3 @@
+"CFBundleDisplayName" = "Резерв";
+"NSHealthShareUsageDescription" = "Резерв читает сон, пульс, HRV, шаги и тренировки, чтобы рассчитать готовность, нагрузку и запас энергии. Данные не покидают телефон.";
+"NSHealthUpdateUsageDescription" = "Резерв ничего не записывает в Здоровье.";

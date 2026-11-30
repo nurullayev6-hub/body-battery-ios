@@ -5,7 +5,6 @@ struct EnergyView: View {
     @EnvironmentObject var model: AppModel
 
     var body: some View {
-        NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
                     DayStrip()
@@ -17,20 +16,19 @@ struct EnergyView: View {
                         week()
                         events(s)
                     } else {
-                        Card { Text("За этот день нет данных.").foregroundStyle(.secondary) }
+                        Card { Text(tr("За этот день нет данных.", "No data for this day.")).foregroundStyle(.secondary) }
                     }
                     if let t = model.lastSync {
-                        Text("Синхронизировано в \(Fmt.time(t))").font(.caption2).foregroundStyle(.secondary)
+                        Text(tr("Синхронизировано в ", "Synced at ") + Fmt.time(t)).font(.caption2).foregroundStyle(.secondary)
                     }
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 24)
             }
             .background(Color(.systemGroupedBackground))
-            .navigationTitle("Резерв")
+            .navigationTitle(tr("Резерв", "Reserve"))
             .toolbar { SettingsButton() }
             .refreshable { await model.refresh() }
-        }
     }
 
     private func header(_ s: DaySummary) -> some View {
@@ -38,20 +36,20 @@ struct EnergyView: View {
             VStack(spacing: 14) {
                 LevelRing(level: s.current, size: 190)
                     .frame(maxWidth: .infinity)
-                Text(model.selectedDay == 7 ? "Сейчас" : "Конец дня, \(Fmt.dayLong(model.dayDate(model.selectedDay)))")
+                Text(model.selectedDay == 7 ? tr("Сейчас", "Now") : tr("Конец дня, ", "End of day, ") + Fmt.dayLong(model.dayDate(model.selectedDay)))
                     .font(.caption).foregroundStyle(.secondary)
                 HStack {
-                    Stat(label: "Максимум", value: "\(Int(s.high.rounded()))")
-                    Stat(label: "Минимум", value: "\(Int(s.low.rounded()))")
-                    Stat(label: "Заряд", value: Fmt.signed(s.charged), color: Palette.rest)
-                    Stat(label: "Расход", value: Fmt.signed(s.drained), color: Palette.high)
+                    Stat(label: tr("Максимум", "High"), value: "\(Int(s.high.rounded()))")
+                    Stat(label: tr("Минимум", "Low"), value: "\(Int(s.low.rounded()))")
+                    Stat(label: tr("Заряд", "Charged"), value: Fmt.signed(s.charged), color: Palette.rest)
+                    Stat(label: tr("Расход", "Drained"), value: Fmt.signed(s.drained), color: Palette.high)
                 }
             }
         }
     }
 
     private func balance(_ s: DaySummary) -> some View {
-        Card(title: "Откуда заряд и куда ушло", subtitle: "Единицы резерва за день") {
+        Card(title: tr("Откуда заряд и куда ушло", "Where energy came from and went"), subtitle: tr("Единицы резерва за день", "Reserve units for the day")) {
             Chart {
                 ForEach(s.bySource, id: \.0) { item in
                     BarMark(x: .value("Ед.", item.1), y: .value("Источник", item.0))
@@ -69,7 +67,7 @@ struct EnergyView: View {
     private func states(_ s: DaySummary) -> some View {
         let order: [ActivityKind] = [.sleep, .rest, .low, .med, .high, .activity]
         let total = max(1, order.reduce(0) { $0 + (s.minutesByKind[$1] ?? 0) })
-        return Card(title: "Состояние за день", subtitle: s.avgStress.map { "Средний стресс в покое: \($0) из 100" }) {
+        return Card(title: tr("Состояние за день", "Day breakdown"), subtitle: s.avgStress.map { tr("Средний стресс в покое: \($0) из 100", "Average resting stress: \($0) of 100") }) {
             GeometryReader { g in
                 HStack(spacing: 2) {
                     ForEach(order, id: \.self) { k in
@@ -98,7 +96,7 @@ struct EnergyView: View {
 
     private func week() -> some View {
         let days = (1...7).compactMap { model.summary(day: $0) }
-        return Card(title: "Неделя", subtitle: "Диапазон резерва по дням") {
+        return Card(title: tr("Неделя", "Week"), subtitle: tr("Диапазон резерва по дням", "Daily reserve range")) {
             Chart {
                 ForEach(days, id: \.day) { d in
                     BarMark(x: .value("День", Fmt.dayShort(model.dayDate(d.day))),
@@ -117,11 +115,11 @@ struct EnergyView: View {
         let k = model.selectedDay
         let night = model.night(endingOn: k)
         let wos = (model.raw?.workouts ?? []).filter { $0.start / 1440 == k }
-        return Card(title: "События дня") {
+        return Card(title: tr("События дня", "Day events")) {
             VStack(alignment: .leading, spacing: 12) {
                 if let n = night {
-                    eventRow(icon: "moon.fill", color: Palette.sleep, title: "Сон \(Fmt.hm(n.asleep))",
-                             detail: "\(Fmt.time(model.date(n.start)))–\(Fmt.time(model.date(n.end))), оценка \(n.score)",
+                    eventRow(icon: "moon.fill", color: Palette.sleep, title: tr("Сон ", "Sleep ") + Fmt.hm(n.asleep),
+                             detail: "\(Fmt.time(model.date(n.start)))–\(Fmt.time(model.date(n.end))), " + tr("оценка", "score") + " \(n.score)",
                              delta: n.charge)
                 }
                 ForEach(wos) { w in
@@ -131,7 +129,7 @@ struct EnergyView: View {
                              detail: "\(Fmt.time(w.startDate)), \(Fmt.hm(w.duration))", delta: drain)
                 }
                 if night == nil && wos.isEmpty {
-                    Text("Нет сна и тренировок за этот день.").font(.footnote).foregroundStyle(.secondary)
+                    Text(tr("Нет сна и тренировок за этот день.", "No sleep or workouts on this day.")).font(.footnote).foregroundStyle(.secondary)
                 }
             }
         }
@@ -160,7 +158,7 @@ struct LevelChart: View {
     private func d(_ m: Int) -> Date { base.addingTimeInterval(TimeInterval(m * 60)) }
 
     var body: some View {
-        Card(title: "Уровень за сутки") {
+        Card(title: tr("Уровень за сутки", "Level over the day")) {
             Chart {
                 ForEach(points, id: \.m) { p in
                     AreaMark(x: .value("Время", d(p.m)), y: .value("Резерв", p.level))

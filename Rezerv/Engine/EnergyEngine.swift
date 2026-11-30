@@ -44,19 +44,19 @@ enum EnergyEngine {
         let asleep = max(1, deep + core + rem)
         let a = Int(asleep)
         var comp: [(String, Int, Double, String)] = [
-            ("Длительность", 30, lin(asleep, 240, 480), "\(a / 60) ч \(a % 60) мин из 8 ч"),
-            ("Глубокий сон", 15, lin(deep / asleep, 0.08, 0.2), "\(Int((deep / asleep * 100).rounded()))% (норма 13–23%)"),
-            ("REM", 15, lin(rem / asleep, 0.12, 0.24), "\(Int((rem / asleep * 100).rounded()))% (норма 20–25%)"),
-            ("Эффективность", 15, lin(n.efficiency, 0.75, 0.92), "\(Int((n.efficiency * 100).rounded()))% времени в постели"),
+            (tr("Длительность", "Duration"), 30, lin(asleep, 240, 480), tr("\(a / 60) ч \(a % 60) мин из 8 ч", "\(a / 60) h \(a % 60) min of 8 h")),
+            (tr("Глубокий сон", "Deep sleep"), 15, lin(deep / asleep, 0.08, 0.2), tr("\(Int((deep / asleep * 100).rounded()))% (норма 13–23%)", "\(Int((deep / asleep * 100).rounded()))% (normal 13–23%)")),
+            ("REM", 15, lin(rem / asleep, 0.12, 0.24), tr("\(Int((rem / asleep * 100).rounded()))% (норма 20–25%)", "\(Int((rem / asleep * 100).rounded()))% (normal 20–25%)")),
+            (tr("Эффективность", "Efficiency"), 15, lin(n.efficiency, 0.75, 0.92), tr("\(Int((n.efficiency * 100).rounded()))% времени в постели", "\(Int((n.efficiency * 100).rounded()))% of time in bed")),
         ]
         if let h = n.hrvAvg {
-            comp.append(("Восстановление (HRV)", 15, lin(h / P.hrvBaseline, 0.6, 1.0),
-                         "\(Int(h.rounded())) мс, \(Int((h / P.hrvBaseline * 100).rounded()))% нормы"))
+            comp.append((tr("Восстановление (HRV)", "Recovery (HRV)"), 15, lin(h / P.hrvBaseline, 0.6, 1.0),
+                         tr("\(Int(h.rounded())) мс, \(Int((h / P.hrvBaseline * 100).rounded()))% нормы", "\(Int(h.rounded())) ms, \(Int((h / P.hrvBaseline * 100).rounded()))% of baseline")))
         } else {
-            comp.append(("Восстановление (HRV)", 15, 0.5, "нет замеров HRV за ночь, засчитано 50%"))
+            comp.append((tr("Восстановление (HRV)", "Recovery (HRV)"), 15, 0.5, tr("нет замеров HRV за ночь, засчитано 50%", "no overnight HRV, counted as 50%")))
         }
-        comp.append(("Пульс во сне", 10, lin(-(n.hrAvg - P.restingHR), -10, 0),
-                     "\(Int(n.hrAvg.rounded())) уд/мин при пульсе покоя \(Int(P.restingHR))"))
+        comp.append((tr("Пульс во сне", "Sleeping HR"), 10, lin(-(n.hrAvg - P.restingHR), -10, 0),
+                     tr("\(Int(n.hrAvg.rounded())) уд/мин при пульсе покоя \(Int(P.restingHR))", "\(Int(n.hrAvg.rounded())) bpm vs resting \(Int(P.restingHR))")))
         let parts = comp.map { SleepScoreComponent(name: $0.0, max: $0.1, pts: Int((Double($0.1) * $0.2).rounded()), note: $0.3) }
         return (parts.reduce(0) { $0 + $1.pts }, parts)
     }
@@ -201,7 +201,8 @@ struct DaySummary {
         let drained = [sum.sleep, sum.base, sum.stress, sum.activity].filter { $0 < 0 }.reduce(0, +)
         return DaySummary(day: k, points: s, current: last.level, high: levels.max() ?? 0, low: levels.min() ?? 0,
                           charged: charged, drained: drained,
-                          bySource: [("Сон", sum.sleep), ("Отдых", sum.rest), ("Фон", sum.base), ("Стресс", sum.stress), ("Активность", sum.activity)],
+                          bySource: [(tr("Сон", "Sleep"), sum.sleep), (tr("Отдых", "Rest"), sum.rest), (tr("Фон", "Baseline"), sum.base),
+                                     (tr("Стресс", "Stress"), sum.stress), (tr("Активность", "Activity"), sum.activity)],
                           minutesByKind: mins,
                           avgStress: stress.isEmpty ? nil : stress.reduce(0, +) / stress.count)
     }

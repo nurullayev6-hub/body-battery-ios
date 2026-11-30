@@ -5,7 +5,6 @@ struct SleepView: View {
     @EnvironmentObject var model: AppModel
 
     var body: some View {
-        NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
                     DayStrip()
@@ -16,7 +15,7 @@ struct SleepView: View {
                         metrics(n)
                         components(n)
                     } else {
-                        Card { Text("Нет записи сна за эту ночь. Сон с этапами пишут Apple Watch, если носить их ночью.").foregroundStyle(.secondary) }
+                        Card { Text(tr("Нет записи сна за эту ночь. Сон с этапами пишут Apple Watch, если носить их ночью.", "No sleep recorded for this night. Apple Watch records sleep stages when worn overnight.")).foregroundStyle(.secondary) }
                     }
                     trend()
                 }
@@ -24,10 +23,9 @@ struct SleepView: View {
                 .padding(.bottom, 24)
             }
             .background(Color(.systemGroupedBackground))
-            .navigationTitle("Сон")
+            .navigationTitle(tr("Сон", "Sleep"))
             .toolbar { SettingsButton() }
             .refreshable { await model.refresh() }
-        }
     }
 
     private func score(_ n: Night) -> some View {
@@ -40,15 +38,15 @@ struct SleepView: View {
                         .rotationEffect(.degrees(-90))
                     VStack(spacing: 0) {
                         Text("\(n.score)").font(.system(size: 40, weight: .bold, design: .rounded))
-                        Text("из 100").font(.caption2).foregroundStyle(.secondary)
+                        Text(tr("из 100", "of 100")).font(.caption2).foregroundStyle(.secondary)
                     }
                 }
                 .frame(width: 110, height: 110)
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(n.score >= 85 ? "Отличный сон" : n.score >= 70 ? "Хороший сон" : n.score >= 55 ? "Средний сон" : "Слабый сон")
+                    Text(n.score >= 85 ? tr("Отличный сон", "Excellent sleep") : n.score >= 70 ? tr("Хороший сон", "Good sleep") : n.score >= 55 ? tr("Средний сон", "Fair sleep") : tr("Слабый сон", "Poor sleep"))
                         .font(.title3.weight(.semibold))
                     Text("\(Fmt.time(model.date(n.start)))–\(Fmt.time(model.date(n.end)))").foregroundStyle(.secondary)
-                    Text("Сон \(Fmt.hm(n.asleep)), заряд \(Fmt.signed(n.charge))").font(.footnote)
+                    Text(tr("Сон ", "Sleep ") + Fmt.hm(n.asleep) + tr(", заряд ", ", charge ") + Fmt.signed(n.charge)).font(.footnote)
                 }
             }
         }
@@ -56,7 +54,7 @@ struct SleepView: View {
 
     private func hypnogram(_ n: Night) -> some View {
         let order: [SleepStage] = [.awake, .rem, .core, .deep]
-        return Card(title: "Стадии сна") {
+        return Card(title: tr("Стадии сна", "Sleep stages")) {
             Chart {
                 ForEach(n.segments, id: \.m) { s in
                     RectangleMark(xStart: .value("с", model.date(s.m)), xEnd: .value("по", model.date(s.m + 5)),
@@ -75,7 +73,7 @@ struct SleepView: View {
 
     private func stages(_ n: Night) -> some View {
         let asleep = max(1, n.asleep)
-        return Card(title: "Распределение") {
+        return Card(title: tr("Распределение", "Breakdown")) {
             ForEach([SleepStage.deep, .core, .rem, .awake], id: \.self) { st in
                 let m = n.stages[st] ?? 0
                 HStack {
@@ -96,30 +94,30 @@ struct SleepView: View {
     }
 
     private func metrics(_ n: Night) -> some View {
-        Card(title: "Показатели ночи") {
+        Card(title: tr("Показатели ночи", "Night metrics")) {
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 14) {
                 GridRow {
-                    Stat(label: "HRV (SDNN)", value: n.hrvAvg.map { "\(Int($0.rounded()))" } ?? "—", unit: "мс")
-                    Stat(label: "Норма HRV", value: "\(Int(model.profile.hrvBaseline.rounded()))", unit: "мс")
+                    Stat(label: "HRV (SDNN)", value: n.hrvAvg.map { "\(Int($0.rounded()))" } ?? "—", unit: tr("мс", "ms"))
+                    Stat(label: tr("Норма HRV", "HRV baseline"), value: "\(Int(model.profile.hrvBaseline.rounded()))", unit: tr("мс", "ms"))
                 }
                 GridRow {
-                    Stat(label: "Пульс средний", value: "\(Int(n.hrAvg.rounded()))", unit: "уд/мин")
-                    Stat(label: "Пульс минимум", value: n.hrMin.map { "\(Int($0))" } ?? "—", unit: "уд/мин")
+                    Stat(label: tr("Пульс средний", "Average HR"), value: "\(Int(n.hrAvg.rounded()))", unit: tr("уд/мин", "bpm"))
+                    Stat(label: tr("Пульс минимум", "Lowest HR"), value: n.hrMin.map { "\(Int($0))" } ?? "—", unit: tr("уд/мин", "bpm"))
                 }
                 GridRow {
-                    Stat(label: "Дыхание", value: n.resp.map { Fmt.one($0) } ?? "—", unit: "вд/мин")
-                    Stat(label: "Пробуждения", value: "\(n.awakenings)")
+                    Stat(label: tr("Дыхание", "Breathing"), value: n.resp.map { Fmt.one($0) } ?? "—", unit: tr("вд/мин", "br/min"))
+                    Stat(label: tr("Пробуждения", "Awakenings"), value: "\(n.awakenings)")
                 }
                 GridRow {
-                    Stat(label: "Эффективность", value: "\(Int((n.efficiency * 100).rounded()))", unit: "%")
-                    Stat(label: "Засыпание", value: "\(n.window.latency)", unit: "мин")
+                    Stat(label: tr("Эффективность", "Efficiency"), value: "\(Int((n.efficiency * 100).rounded()))", unit: "%")
+                    Stat(label: tr("Засыпание", "Latency"), value: "\(n.window.latency)", unit: tr("мин", "min"))
                 }
             }
         }
     }
 
     private func components(_ n: Night) -> some View {
-        Card(title: "Из чего сложилась оценка") {
+        Card(title: tr("Из чего сложилась оценка", "Score breakdown")) {
             ForEach(n.scoreParts) { c in
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
@@ -136,7 +134,7 @@ struct SleepView: View {
 
     private func trend() -> some View {
         let items: [(Int, Night)] = (1...7).compactMap { k in model.night(endingOn: k).map { (k, $0) } }
-        return Card(title: "Сон за неделю") {
+        return Card(title: tr("Сон за неделю", "Sleep this week")) {
             Chart {
                 ForEach(items, id: \.0) { item in
                     BarMark(x: .value("День", Fmt.dayShort(model.dayDate(item.0))), y: .value("Часы", Double(item.1.asleep) / 60))

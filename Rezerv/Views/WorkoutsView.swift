@@ -5,11 +5,10 @@ struct WorkoutsView: View {
     @EnvironmentObject var model: AppModel
 
     var body: some View {
-        NavigationStack {
             List {
-                Section("Эта неделя") {
+                Section(tr("Эта неделя", "This week")) {
                     if model.workouts.isEmpty {
-                        Text("Тренировок за неделю нет").foregroundStyle(.secondary)
+                        Text(tr("Тренировок за неделю нет", "No workouts this week")).foregroundStyle(.secondary)
                     }
                     ForEach(model.workouts, id: \.0.id) { item in
                         NavigationLink { WorkoutDetail(workout: item.0, a: item.1) } label: { WorkoutRow(w: item.0, a: item.1) }
@@ -18,17 +17,16 @@ struct WorkoutsView: View {
                 let weekIds = Set(model.workouts.map(\.0.id))
                 let older = model.runs.filter { !weekIds.contains($0.workout.id) }
                 if !older.isEmpty {
-                    Section("Пробежки за 90 дней") {
+                    Section(tr("Пробежки за 90 дней", "Runs, last 90 days")) {
                         ForEach(older) { r in
                             NavigationLink { WorkoutDetail(workout: r.workout, a: r.analysis) } label: { WorkoutRow(w: r.workout, a: r.analysis) }
                         }
                     }
                 }
             }
-            .navigationTitle("Тренировки")
+            .navigationTitle(tr("Тренировки", "Workouts"))
             .toolbar { SettingsButton() }
             .refreshable { await model.refresh() }
-        }
     }
 }
 
@@ -42,12 +40,12 @@ struct WorkoutRow: View {
                 .background(Circle().fill(Palette.activity))
             VStack(alignment: .leading, spacing: 2) {
                 Text(w.type).font(.headline)
-                Text(w.startDate.formatted(.dateTime.weekday(.abbreviated).day().month().hour().minute().locale(Fmt.ru)))
+                Text(w.startDate.formatted(.dateTime.weekday(.abbreviated).day().month().hour().minute().locale(Fmt.loc)))
                     .font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
             VStack(alignment: .trailing, spacing: 2) {
-                if a.dist > 300 { Text("\(Fmt.one(a.dist / 1000)) км").font(.subheadline.weight(.semibold)) }
+                if a.dist > 300 { Text("\(Fmt.one(a.dist / 1000)) " + tr("км", "km")).font(.subheadline.weight(.semibold)) }
                 Text(Fmt.hm(a.dur)).font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -64,28 +62,28 @@ struct WorkoutDetail: View {
             VStack(spacing: 16) {
                 Card {
                     VStack(alignment: .leading, spacing: 14) {
-                        Text(workout.startDate.formatted(.dateTime.weekday(.wide).day().month(.wide).hour().minute().locale(Fmt.ru)))
+                        Text(workout.startDate.formatted(.dateTime.weekday(.wide).day().month(.wide).hour().minute().locale(Fmt.loc)))
                             .font(.caption).foregroundStyle(.secondary)
                         Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 14) {
                             GridRow {
-                                Stat(label: "Время", value: Fmt.clock(Double(a.dur)))
-                                if a.dist > 300 { Stat(label: "Дистанция", value: Fmt.one(a.dist / 1000), unit: "км") }
-                                else { Stat(label: "Калории", value: "\(Int(a.kcal.rounded()))", unit: "ккал") }
+                                Stat(label: tr("Время", "Time"), value: Fmt.clock(Double(a.dur)))
+                                if a.dist > 300 { Stat(label: tr("Дистанция", "Distance"), value: Fmt.one(a.dist / 1000), unit: tr("км", "km")) }
+                                else { Stat(label: tr("Калории", "Calories"), value: "\(Int(a.kcal.rounded()))", unit: tr("ккал", "kcal")) }
                             }
                             GridRow {
-                                if let p = a.pace { Stat(label: "Темп", value: Fmt.pace(p), unit: "/км") }
-                                else if let v = a.speedKmh { Stat(label: "Скорость", value: Fmt.one(v), unit: "км/ч") }
-                                else { Stat(label: "Нагрузка (TRIMP)", value: "\(Int(a.trimp.rounded()))") }
-                                Stat(label: "Пульс ср./макс.", value: "\(a.avgHR) / \(a.maxHR)", color: Palette.heart)
+                                if let p = a.pace { Stat(label: tr("Темп", "Pace"), value: Fmt.pace(p), unit: tr("/км", "/km")) }
+                                else if let v = a.speedKmh { Stat(label: tr("Скорость", "Speed"), value: Fmt.one(v), unit: tr("км/ч", "km/h")) }
+                                else { Stat(label: tr("Нагрузка (TRIMP)", "Load (TRIMP)"), value: "\(Int(a.trimp.rounded()))") }
+                                Stat(label: tr("Пульс ср./макс.", "HR avg/max"), value: "\(a.avgHR) / \(a.maxHR)", color: Palette.heart)
                             }
                             GridRow {
-                                Stat(label: "Эффект", value: a.effect)
-                                Stat(label: "Восстановление 1 мин", value: a.recovery1.map { "−\(Int($0.rounded()))" } ?? "—", unit: "уд")
+                                Stat(label: tr("Эффект", "Effect"), value: a.effect)
+                                Stat(label: tr("Восстановление 1 мин", "1-min HR recovery"), value: a.recovery1.map { "−\(Int($0.rounded()))" } ?? "—", unit: tr("уд", "bpm"))
                             }
                             if a.run || a.dist > 300 {
                                 GridRow {
-                                    Stat(label: "Каденс", value: a.cadence > 0 ? "\(a.cadence)" : "—", unit: "шаг/мин")
-                                    Stat(label: "Калории", value: "\(Int(a.kcal.rounded()))", unit: "ккал")
+                                    Stat(label: tr("Каденс", "Cadence"), value: a.cadence > 0 ? "\(a.cadence)" : "—", unit: tr("шаг/мин", "spm"))
+                                    Stat(label: tr("Калории", "Calories"), value: "\(Int(a.kcal.rounded()))", unit: tr("ккал", "kcal"))
                                 }
                             }
                         }
@@ -103,7 +101,7 @@ struct WorkoutDetail: View {
     }
 
     private var hrChart: some View {
-        Card(title: "Пульс") {
+        Card(title: tr("Пульс", "Heart rate")) {
             Chart {
                 ForEach(a.stream.filter { $0.hr != nil }, id: \.t) { p in
                     LineMark(x: .value("Мин", p.t), y: .value("Пульс", p.hr ?? 0))
@@ -116,7 +114,7 @@ struct WorkoutDetail: View {
                         .lineStyle(StrokeStyle(lineWidth: 1, dash: [3]))
                 }
             }
-            .chartXAxisLabel("минуты")
+            .chartXAxisLabel(position: .bottom) { Text(tr("минуты", "minutes")) }
             .frame(height: 190)
         }
     }
@@ -127,7 +125,7 @@ struct WorkoutDetail: View {
             let sp = mean(a.stream[lo...hi].map(\.speed))
             return sp > 1.2 ? (a.stream[i].t, 1000 / sp / 60) : nil
         }
-        return Card(title: "Темп", subtitle: "мин/км, ниже — быстрее") {
+        return Card(title: tr("Темп", "Pace"), subtitle: tr("мин/км, ниже — быстрее", "min/km, lower is faster")) {
             Chart {
                 ForEach(pts, id: \.0) { p in
                     LineMark(x: .value("Мин", p.0), y: .value("Темп", p.1))
@@ -141,12 +139,12 @@ struct WorkoutDetail: View {
     }
 
     private var splits: some View {
-        Card(title: "Отрезки по километрам") {
+        Card(title: tr("Отрезки по километрам", "Kilometer splits")) {
             Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
                 GridRow {
-                    Text("Км").foregroundStyle(.secondary)
-                    Text("Темп").foregroundStyle(.secondary)
-                    Text("Пульс").foregroundStyle(.secondary)
+                    Text(tr("Км", "Km")).foregroundStyle(.secondary)
+                    Text(tr("Темп", "Pace")).foregroundStyle(.secondary)
+                    Text(tr("Пульс", "HR")).foregroundStyle(.secondary)
                 }
                 .font(.caption)
                 let best = a.splits.filter { !$0.partial }.map(\.sec).min() ?? 0
@@ -164,7 +162,7 @@ struct WorkoutDetail: View {
 
     private var zones: some View {
         let total = max(1, a.zones.reduce(0, +))
-        return Card(title: "Пульсовые зоны") {
+        return Card(title: tr("Пульсовые зоны", "Heart rate zones")) {
             ForEach(0..<5, id: \.self) { i in
                 HStack {
                     Text(hrZones[i].name).font(.subheadline).frame(width: 64, alignment: .leading)
