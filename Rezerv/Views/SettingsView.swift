@@ -158,83 +158,81 @@ struct AnalysisSyncSection: View {
     }
 }
 
-/// «Резерв Облако»: свой сервер на Cloudflare, откуда Claude читает данные через коннектор
+/// «Резерв Облако»: общий сервер, у каждого человека свой ключ; Claude читает данные через коннектор
 struct CloudSyncSection: View {
     @EnvironmentObject var model: AppModel
     @State private var url = CloudSync.serverURL
-    @State private var token = CloudSync.token ?? ""
+    @State private var invite = CloudSync.invite
     @State private var auto = CloudSync.auto
+    @State private var registered = CloudSync.isRegistered
     @State private var busy = false
     @State private var note = ""
     @State private var copied = ""
-    @State private var confirmNewKey = false
+    @State private var confirmDelete = false
+
+    private var bundled: Bool { CloudSync.bundled != nil }
 
     var body: some View {
         Section {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(tr("Ключ", "Key")).font(.subheadline)
-                    Text(token.isEmpty ? "—" : String(token.prefix(10)) + "…").font(.caption.monospaced()).foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button(token.isEmpty ? tr("Создать", "Create") : tr("Копировать", "Copy")) {
-                    token = CloudSync.ensureToken()
-                    copy(token, tr("Ключ скопирован", "Key copied"))
-                }
+            if !bundled {
+                TextField(tr("Адрес сервера https://…workers.dev", "Server address https://…workers.dev"), text: $url)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+                TextField(tr("Код приглашения", "Invite code"), text: $invite)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
             }
-            TextField(tr("Адрес сервера https://…workers.dev", "Server address https://…workers.dev"), text: $url)
-                .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
-            Toggle(tr("Отправлять автоматически", "Send automatically"), isOn: $auto)
-                .onChange(of: auto) { _, v in CloudSync.auto = v }
-            Button(tr("Сохранить и отправить сейчас", "Save and send now")) {
-                CloudSync.serverURL = url
-                url = CloudSync.serverURL
-                token = CloudSync.ensureToken()
+            Button(registered ? tr("Отправить сейчас", "Send now") : tr("Подключить", "Connect")) {
+                if !bundled { CloudSync.serverURL = url; url = CloudSync.serverURL; CloudSync.invite = invite }
                 run {
-                    do { try await CloudSync.ping() } catch { note = tr("Ошибка: ", "Error: ") + error.localizedDescription; return }
-                    await CloudSync.sync(model, force: true); note = CloudSync.status
+                    do { try await CloudSync.connect(model); note = CloudSync.status }
+                    catch { note = tr("Ошибка: ", "Error: ") + error.localizedDescription }
+                    registered = CloudSync.isRegistered
                 }
             }
-            .disabled(busy || url.isEmpty)
-            Button(tr("Отправить подробную историю за 90 дней", "Send detailed 90-day history")) {
-                run { await CloudSync.backfill(model) { note = $0 } }
-            }
-            .disabled(busy || !CloudSync.isConfigured)
-            if let c = CloudSync.connectorURL {
+            .disabled(busy || CloudSync.serverURL.isEmpty && url.isEmpty)
+            if registered {
                 Button {
-                    copy(c, tr("Адрес коннектора скопирован", "Connector address copied"))
+                    if let c = CloudSync.connectorURL { copy(c, tr("Адрес скопирован. Вставьте его в Claude: Настройки → Коннекторы → Добавить свой коннектор", "Copied. Paste it in Claude: Settings → Connectors → Add custom connector")) }
                 } label: {
                     Label(tr("Копировать адрес для Claude", "Copy address for Claude"), systemImage: "link")
                 }
+                Toggle(tr("Отправлять автоматически", "Send automatically"), isOn: $auto)
+                    .onChange(of: auto) { _, v in CloudSync.auto = v }
+                Button(tr("Отправить подробную историю за 90 дней", "Send detailed 90-day history")) {
+                    run { await CloudSync.backfill(model) { note = $0 } }
+                }
+                .disabled(busy)
             }
             if busy { HStack { ProgressView(); Text(note.isEmpty ? tr("Отправляю…", "Sending…") : note).font(.footnote) } }
             else if !copied.isEmpty { Text(copied).font(.footnote).foregroundStyle(.secondary) }
             else if !note.isEmpty || !CloudSync.status.isEmpty {
                 Text(note.isEmpty ? CloudSync.status : note).font(.footnote).foregroundStyle(.secondary)
             }
-            if let t = CloudSync.lastSync { LabeledContent(tr("Последняя отправка", "Last sent"), value: Fmt.time(t)) }
-            if !token.isEmpty {
-                Button(tr("Новый ключ", "New key"), role: .destructive) { confirmNewKey = true }
-                    .confirmationDialog(tr("Старый ключ перестанет работать. Новый нужно вставить в секрет REZERV_TOKEN на GitHub, перезапустить деплой и заново добавить коннектор в Claude.", "The old key will stop working. Put the new one into the REZERV_TOKEN secret on GitHub, re-run the deploy and re-add the connector in Claude."),
-                                        isPresented: $confirmNewKey, titleVisibility: .visible) {
-                        Button(tr("Создать новый ключ", "Create new key"), role: .destructive) {
-                            token = CloudSync.regenerateToken()
-                            copy(token, tr("Новый ключ скопирован", "New key copied"))
+            if registered, let t = CloudSync.lastSync { LabeledContent(tr("Последняя отправка", "Last sent"), value: Fmt.time(t)) }
+            if registered {
+                Button(tr("Удалить мои данные из облака", "Delete my data from the cloud"), role: .destructive) { confirmDelete = true }
+                    .confirmationDialog(tr("Все ваши данные будут удалены с сервера, а адрес для Claude перестанет работать. Данные в Здоровье не пострадают.", "All your data will be deleted from the server and the Claude address will stop working. Apple Health data is not affected."),
+                                        isPresented: $confirmDelete, titleVisibility: .visible) {
+                        Button(tr("Удалить", "Delete"), role: .destructive) {
+                            run {
+                                do { try await CloudSync.deleteRemote(); note = tr("Данные удалены", "Data deleted") }
+                                catch { note = tr("Ошибка: ", "Error: ") + error.localizedDescription }
+                                registered = CloudSync.isRegistered
+                            }
                         }
                     }
             }
         } header: {
             Text(tr("Резерв Облако (для Claude)", "Rezerv Cloud (for Claude)"))
         } footer: {
-            Text(tr("Резерв отправляет готовность, сон, HRV, пульс, нагрузку CTL/ATL/TSB, тренировки и 5-минутные данные на ваш собственный бесплатный сервер Cloudflare. Claude читает их через коннектор. Ключ хранится в Связке ключей и уходит только на указанный адрес. Как развернуть сервер: docs/cloud-sync.md в репозитории.",
-                    "The app sends readiness, sleep, HRV, heart rate, CTL/ATL/TSB load, workouts and 5-minute data to your own free Cloudflare server. Claude reads them through a connector. The key is kept in the Keychain and is sent only to the address you entered. Server setup: docs/cloud-sync.md in the repository."))
+            Text(tr("Резерв отправляет готовность, сон, HRV, пульс, нагрузку CTL/ATL/TSB, тренировки и 5-минутные данные на сервер Резерв Облако. У каждого человека свой ключ, созданный на его телефоне: другие пользователи сервера ваши данные не видят. Claude читает их через ваш личный адрес коннектора — не показывайте его никому.",
+                    "The app sends readiness, sleep, HRV, heart rate, CTL/ATL/TSB load, workouts and 5-minute data to the Rezerv Cloud server. Everyone has their own key created on their phone, so other users of the server cannot see your data. Claude reads it through your personal connector address. Keep it private."))
         }
     }
 
     private func copy(_ s: String, _ msg: String) {
         UIPasteboard.general.string = s
         copied = msg
-        Task { try? await Task.sleep(nanoseconds: 3_000_000_000); copied = "" }
+        Task { try? await Task.sleep(nanoseconds: 4_000_000_000); copied = "" }
     }
 
     private func run(_ work: @escaping () async -> Void) {

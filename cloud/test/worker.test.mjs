@@ -3,8 +3,13 @@ import assert from "node:assert/strict";
 import worker, { _test } from "../worker.js";
 import { makeDB } from "./d1-shim.mjs";
 
-const TOKEN = "test-token-0123456789abcdef";
-const env = () => ({ DB: makeDB(new URL("../schema.sql", import.meta.url).pathname), REZERV_TOKEN: TOKEN });
+const TOKEN = "rz_test-token-0123456789abcdef0123456789";
+const OTHER = "rz_friend-key-abcdefghijklmnopqrstuvwxyz01";
+const INVITE = "invite-code-123";
+const env = () => ({ DB: makeDB(new URL("../schema.sql", import.meta.url).pathname), REZERV_INVITE: INVITE });
+async function reg(e, key, invite = INVITE) {
+  return worker.fetch(req("/v1/register", { invite }, { authorization: "Bearer " + key }), e);
+}
 const base = "https://rezerv.example.workers.dev";
 
 function req(path, body, headers = {}) {
@@ -37,15 +42,44 @@ function sample() {
   };
 }
 
-test("auth required", async () => {
+test("registration and auth", async () => {
   const e = env();
   assert.equal((await worker.fetch(req("/v1/ingest", {}), e)).status, 401);
-  assert.equal((await worker.fetch(req("/mcp/wrong-token-0123456789", { jsonrpc: "2.0", id: 1, method: "tools/list" }), e)).status, 401);
-  assert.equal((await worker.fetch(req("/mcp", { jsonrpc: "2.0", id: 1, method: "tools/list" }), { ...e, REZERV_TOKEN: "" })).status, 401);
+  assert.equal((await worker.fetch(req("/v1/ingest", {}, auth), e)).status, 401); // не зарегистрирован
+  assert.equal((await worker.fetch(req("/mcp/" + TOKEN, { jsonrpc: "2.0", id: 1, method: "tools/list" }), e)).status, 401);
+  assert.equal((await reg(e, TOKEN, "wrong")).status, 403);
+  assert.equal((await reg(e, "short")).status, 400);
+  assert.equal((await reg({ ...e, REZERV_INVITE: "" }, TOKEN)).status, 403);
+  const r = await reg(e, TOKEN);
+  assert.equal(r.status, 200); assert.equal((await r.json()).existing, false);
+  assert.equal((await (await reg(e, TOKEN, "anything")).json()).existing, true);
+  assert.equal((await worker.fetch(req("/v1/ping", undefined, auth), e)).status, 200);
+  assert.equal((await reg({ ...e, MAX_USERS: "1" }, OTHER)).status, 403);
+});
+
+test("users are isolated; delete removes everything", async () => {
+  const e = env();
+  await reg(e, TOKEN); await reg(e, OTHER);
+  await worker.fetch(req("/v1/ingest", sample(), auth), e);
+  const other = async (name, args = {}) => {
+    const r = await worker.fetch(req("/mcp/" + OTHER, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }), e);
+    return JSON.parse((await r.json()).result.content[0].text);
+  };
+  assert.equal((await other("rezerv_daily_metrics", { days: 60 })).count, 0);
+  assert.equal((await other("rezerv_workouts", { days: 60 })).count, 0);
+  assert.equal((await other("rezerv_workout", { id: "11111111-2222-3333-4444-555555555555" })).error, "Тренировка не найдена");
+  assert.equal((await other("rezerv_today")).status, null);
+  assert.equal((await call(e, "rezerv_daily_metrics", { days: 60 })).count, 60);
+  const d = await worker.fetch(req("/v1/delete", {}, auth), e);
+  assert.equal(d.status, 200);
+  assert.equal((await worker.fetch(req("/v1/ping", undefined, auth), e)).status, 401);
+  await reg(e, TOKEN);
+  assert.equal((await call(e, "rezerv_daily_metrics", { days: 60 })).count, 0);
 });
 
 test("ingest + MCP handshake + tools", async () => {
   const e = env();
+  await reg(e, TOKEN);
   const r = await worker.fetch(req("/v1/ingest", sample(), auth), e);
   assert.equal(r.status, 200);
   const c = await r.json();
