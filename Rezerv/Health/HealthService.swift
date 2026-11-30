@@ -122,6 +122,24 @@ final class HealthService {
         return groups.values.max { $0.count < $1.count } ?? []
     }
 
+    /// Замеры HRV (SDNN, мс). HealthKit иногда отдаёт пустой список, хотя замеры есть,
+    /// поэтому: повтор запроса, затем почасовые средние, и всё прочитанное хранится на телефоне,
+    /// чтобы HRV не пропадал после очередного обновления.
+    func hrvValues(_ a: Date, _ b: Date) async -> [(date: Date, value: Double)] {
+        var got = (try? await quantitySamples(hrv, a, b)) ?? []
+        if got.isEmpty {
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            got = (try? await quantitySamples(hrv, a, b)) ?? []
+        }
+        var vals: [(date: Date, value: Double)] = got.map { (date: $0.startDate, value: $0.quantity.doubleValue(for: ms)) }
+        if vals.isEmpty, let st = try? await statistics(hrv, a, b, every: DateComponents(hour: 1), options: .discreteAverage) {
+            vals = st.compactMap { x in x.averageQuantity().map { (date: x.startDate, value: $0.doubleValue(for: ms)) } }
+        }
+        HRVStore.shared.merge(vals)
+        HRVStore.shared.lastFresh = vals.count
+        return HRVStore.shared.values(a, b)
+    }
+
     func statistics(_ type: HKQuantityType, _ a: Date, _ b: Date, every: DateComponents,
                     options: HKStatisticsOptions) async throws -> [HKStatistics] {
         let d = HKStatisticsCollectionQueryDescriptor(
@@ -152,8 +170,9 @@ final class HealthService {
             let v = r.map { $0.quantity.doubleValue(for: bpm) }.sorted()
             P.restingHR = v[v.count / 2].rounded()
         }
-        if let h = try? await quantitySamples(hrv, d30, now), !h.isEmpty {
-            P.hrvBaseline = (mean(h.map { $0.quantity.doubleValue(for: ms) }) * 10).rounded() / 10
+        let h = await hrvValues(d30, now)
+        if !h.isEmpty {
+            P.hrvBaseline = (mean(h.map(\.value)) * 10).rounded() / 10
         }
         // Макс. пульс: третий по величине дневной максимум за 180 дней (единичные выбросы датчика отбрасываем)
         if let s = try? await statistics(heartRate, now.addingTimeInterval(-180 * 86400), now,
@@ -175,7 +194,7 @@ final class HealthService {
 
         async let hrS = quantitySamples(heartRate, base, now)
         async let stepStats = statistics(steps, base, now, every: DateComponents(minute: 5), options: .cumulativeSum)
-        async let hrvS = quantitySamples(hrv, base.addingTimeInterval(-43200), now)
+        async let hrvS = hrvValues(base.addingTimeInterval(-43200), now)
         async let sleepS = categorySamples(sleep, base.addingTimeInterval(-43200), now)
         async let respS = quantitySamples(respiratory, base, now)
         async let spoS = quantitySamples(spo2, base, now)
@@ -198,7 +217,7 @@ final class HealthService {
             if i >= 0 && i < slots { stepSlots[i] = s.sumQuantity()?.doubleValue(for: .count()) ?? 0 }
         }
 
-        let hrvVals = try await hrvS.map { TimedValue(t: minute($0.startDate), value: $0.quantity.doubleValue(for: ms)) }
+        let hrvVals = await hrvS.map { TimedValue(t: minute($0.date), value: $0.value) }
         let respVals = try await respS.map { TimedValue(t: minute($0.startDate), value: $0.quantity.doubleValue(for: bpm)) }
         let spoVals = try await spoS.map { TimedValue(t: minute($0.startDate), value: $0.quantity.doubleValue(for: .percent()) * 100) }
         let vo2Unit = HKUnit(from: "ml/kg*min")
@@ -247,7 +266,7 @@ final class HealthService {
 
         async let rhrStats = statistics(restingHR, dStart, now, every: DateComponents(day: 1), options: .discreteAverage)
         async let respStats = statistics(respiratory, dStart, now, every: DateComponents(day: 1), options: .discreteAverage)
-        async let hrvS = quantitySamples(hrv, dStart.addingTimeInterval(-6 * 3600), now)
+        async let hrvS = hrvValues(dStart.addingTimeInterval(-6 * 3600), now)
         async let sleepS = categorySamples(sleep, dStart.addingTimeInterval(-6 * 3600), now)
         async let woS = workouts(wStart, now)
 
@@ -295,11 +314,11 @@ final class HealthService {
 
         // HRV: среднее за ночь, если были замеры во сне, иначе среднее за сутки
         var hrvNight: [Int: [Double]] = [:], hrvDay: [Int: [Double]] = [:]
-        for s in try await hrvS {
-            let v = s.quantity.doubleValue(for: ms)
-            let k = dayIndex(s.startDate.addingTimeInterval(3 * 3600))
+        for s in await hrvS {
+            let v = s.value
+            let k = dayIndex(s.date.addingTimeInterval(3 * 3600))
             guard k >= 0 && k < n else { continue }
-            if let sp = nightSpan[k], s.startDate >= sp.0, s.startDate <= sp.1 { hrvNight[k, default: []].append(v) }
+            if let sp = nightSpan[k], s.date >= sp.0, s.date <= sp.1 { hrvNight[k, default: []].append(v) }
             let kd = dayIndex(s.startDate)
             if kd >= 0 && kd < n { hrvDay[kd, default: []].append(v) }
         }
@@ -587,5 +606,44 @@ final class LoadCache {
         items = items.filter { $0.value.start > cutoff }
         if let d = try? JSONEncoder().encode(items) { try? d.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) }
         dirty = false
+    }
+}
+
+/// Все замеры HRV, которые приложение когда-либо прочитало (за 400 дней), — на случай пустого ответа HealthKit
+final class HRVStore {
+    static let shared = HRVStore()
+    private var items: [Int: Double] = [:]   // секунды Unix → мс
+    private let lock = NSLock()
+    /// Сколько замеров HRV вернул HealthKit при последнем запросе (для проверки в настройках)
+    var lastFresh = 0
+    private let url: URL = {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("hrv-v1.json")
+    }()
+
+    init() {
+        if let d = try? Data(contentsOf: url), let v = try? JSONDecoder().decode([Int: Double].self, from: d) { items = v }
+    }
+
+    var count: Int { lock.lock(); defer { lock.unlock() }; return items.count }
+
+    func merge(_ v: [(date: Date, value: Double)]) {
+        guard !v.isEmpty else { return }
+        lock.lock()
+        for x in v where x.value > 0 && x.value < 400 { items[Int(x.date.timeIntervalSince1970)] = x.value }
+        let cutoff = Int(Date().timeIntervalSince1970) - 400 * 86400
+        items = items.filter { $0.key > cutoff }
+        let data = try? JSONEncoder().encode(items)
+        lock.unlock()
+        if let data { try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) }
+    }
+
+    func values(_ a: Date, _ b: Date) -> [(date: Date, value: Double)] {
+        let lo = Int(a.timeIntervalSince1970), hi = Int(b.timeIntervalSince1970)
+        lock.lock(); defer { lock.unlock() }
+        return items.filter { $0.key >= lo && $0.key <= hi }
+            .map { (date: Date(timeIntervalSince1970: TimeInterval($0.key)), value: $0.value) }
+            .sorted { $0.date < $1.date }
     }
 }
