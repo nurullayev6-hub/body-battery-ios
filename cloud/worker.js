@@ -183,8 +183,12 @@ export async function ingest({ db, user }, body) {
       .bind(user, keyVal, JSON.stringify(data), now));
   };
 
-  const meta = { generated: body.generated || now, timezone: body.timezone || "UTC", app: body.app || null, received: now };
-  replace("u_snapshot", "key", "meta", meta);
+  // Часовой пояс приходит только в первой части отправки; остальные части лишь отмечают время приёма
+  if (typeof body.timezone === "string" && body.timezone) {
+    upsert("u_snapshot", "key", "meta", { generated: body.generated || now, timezone: body.timezone, app: body.app || null, received: now });
+  } else {
+    upsert("u_snapshot", "key", "meta", { received: now });
+  }
   if (body.profile && typeof body.profile === "object") replace("u_snapshot", "key", "profile", body.profile);
   if (body.status && typeof body.status === "object") replace("u_snapshot", "key", "status", body.status);
 
