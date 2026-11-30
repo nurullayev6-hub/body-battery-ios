@@ -160,7 +160,13 @@ enum VO2Engine {
         let reg = icpt + slope * hrmax
         let useReg = r2 >= minR2 && span >= minHRSpan && slope > 0
         res.median = med; res.regression = reg; res.r2 = r2; res.useRegression = useReg
-        res.value = useReg ? 0.5 * reg + 0.5 * med : med
+        let value = useReg ? 0.5 * reg + 0.5 * med : med
+        // Защита от ошибочных данных: у людей VO2max практически не бывает ниже 20 и выше 80
+        guard (20...80).contains(value) else {
+            res.reason = tr("неправдоподобный результат \(Int(value.rounded())), пробежка пропущена", "implausible result \(Int(value.rounded())), run skipped")
+            return res
+        }
+        res.value = value
         return res
     }
 

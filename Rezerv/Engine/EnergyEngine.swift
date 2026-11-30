@@ -87,7 +87,8 @@ enum EnergyEngine {
                 if segs[i].stage == .awake && segs[i - 1].stage != .awake && segs[i].m >= w.start + w.latency { awakenings += 1 }
             }
             let inBed = w.end - w.start
-            let asleep = inBed - (stages[.awake] ?? 0)
+            // спим только в слотах со стадией сна; пропуски без записи сном не считаем
+            let asleep = (stages[.deep] ?? 0) + (stages[.core] ?? 0) + (stages[.rem] ?? 0)
             let rr = raw.respiratory.filter { $0.t >= w.start && $0.t < w.end }.map(\.value)
             var n = Night(window: w, hrvAvg: hrvAvg, hrAvg: hrAvg, qHRV: qHRV, qHR: qHR, stages: stages,
                           awakenings: awakenings, inBed: inBed, asleep: asleep,

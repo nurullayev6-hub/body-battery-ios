@@ -110,7 +110,7 @@ struct RacePrediction: Identifiable {
     var id: Double { meters }
     var name: String
     var meters: Double
-    var daniels: Double?      // мин, по VO2max
+    var daniels: Double?      // мин, эквивалент Дэниелса по VDOT лучшей пробежки
     var riegel: Double?       // мин, по лучшей пробежке
 }
 
@@ -156,8 +156,9 @@ enum TrainingEngine {
         female ? x * 0.86 * exp(1.67 * x) : x * 0.64 * exp(1.92 * x)
     }
 
+    /// Три зоны из пульсовых зон Фрила от порога: легко — Z1–Z2 (< 89% LTHR), средне — Z3 (89–94%), тяжело — Z4+ (> 94%)
     static func zone3(_ hr: Double, threshold: Double) -> Int {
-        hr < 0.90 * threshold ? 0 : hr <= threshold ? 1 : 2
+        hr < 0.89 * threshold ? 0 : hr <= 0.94 * threshold ? 1 : 2
     }
 
     static func workoutLoad(_ w: LoadWorkout, profile P: Profile) -> WorkoutLoad {
@@ -312,7 +313,7 @@ enum TrainingEngine {
         let races: [RacePrediction] = [(5000.0, tr("5 км", "5 km")), (10000, tr("10 км", "10 km")),
                                        (21097.5, tr("Полумарафон", "Half marathon")), (42195, tr("Марафон", "Marathon"))].map { d in
             RacePrediction(name: d.1, meters: d.0,
-                           daniels: vo2.map { VO2Engine.raceTime(vo2max: $0, meters: d.0) },
+                           daniels: best.map { VO2Engine.raceTime(vo2max: $0.vdot, meters: d.0) },
                            riegel: best.map { $0.minutes * pow(d.0 / $0.meters, 1.06) })
         }
 
