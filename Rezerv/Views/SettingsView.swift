@@ -66,6 +66,22 @@ struct SettingsView: View {
                     if let t = model.lastSync { LabeledContent(tr("Последняя", "Last"), value: Fmt.time(t)) }
                 }
 
+                Section {
+                    let r = model.raw
+                    LabeledContent(tr("Пульс, замеров", "Heart rate slots"), value: "\(r?.heartRate.compactMap { $0 }.count ?? 0)")
+                    LabeledContent(tr("HRV, замеров за 8 дней", "HRV readings, 8 days"), value: "\(r?.hrv.count ?? 0)")
+                    LabeledContent(tr("HRV, дней за 90", "HRV days of 90"), value: "\(model.history?.days.filter { $0.hrv != nil }.count ?? 0)")
+                    LabeledContent(tr("Ночей со сном", "Nights with sleep"), value: "\(r?.sleepWindows.compactMap { $0 }.count ?? 0)")
+                    LabeledContent(tr("Пульс покоя, дней", "Resting HR days"), value: "\(r?.restingHR.compactMap { $0 }.count ?? 0)")
+                    LabeledContent(tr("Тренировок за год", "Workouts, 1 year"), value: "\(model.history?.workouts.count ?? 0)")
+                    LabeledContent(tr("VO2max Apple, замеров", "Apple VO2max readings"), value: "\(r?.vo2Apple.count ?? 0)")
+                } header: {
+                    Text(tr("Что пришло из Здоровья", "Data received from Health"))
+                } footer: {
+                    Text(tr("Если где-то 0, а в приложении «Здоровье» данные есть, откройте Здоровье → профиль → Приложения → Резерв и включите этот тип.",
+                            "If something is 0 while the Health app has data, open Health → profile → Apps → Rezerv and turn that type on."))
+                }
+
                 Section(tr("Как считается резерв", "How the reserve works")) {
                     Text(tr("""
                     Уровень от 5 до 100 пересчитывается каждые 5 минут.

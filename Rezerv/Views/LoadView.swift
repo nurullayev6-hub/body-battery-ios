@@ -21,7 +21,7 @@ struct LoadView: View {
                     Card {
                         HStack(spacing: 12) {
                             if model.historyLoading { ProgressView() }
-                            Text(tr("Загружаю тренировки за 180 дней…", "Loading 180 days of workouts…")).foregroundStyle(.secondary)
+                            Text(tr("Загружаю тренировки за год…", "Loading a year of workouts…")).foregroundStyle(.secondary)
                         }
                     }
                 }
@@ -56,46 +56,7 @@ struct LoadView: View {
     }
 
     private func pmcChart(_ rep: TrainingReport) -> some View {
-        let pts = Array(rep.pmc.suffix(90))
-        let ctlName = tr("Форма", "Fitness"), atlName = tr("Усталость", "Fatigue"), loadName = tr("Нагрузка дня", "Daily load")
-        return VStack(spacing: 16) {
-            Card(title: tr("Форма и усталость, 90 дней", "Fitness and fatigue, 90 days"),
-                 subtitle: tr("Столбики — нагрузка дня (hrTSS)", "Bars show daily load (hrTSS)")) {
-                Chart {
-                    ForEach(pts) { p in
-                        BarMark(x: .value("Дата", p.date, unit: .day), y: .value("Нагрузка", p.load))
-                            .foregroundStyle(by: .value("Ряд", loadName))
-                            .opacity(0.35)
-                        LineMark(x: .value("Дата", p.date, unit: .day), y: .value("CTL", p.ctl), series: .value("Ряд", ctlName))
-                            .foregroundStyle(by: .value("Ряд", ctlName))
-                            .interpolationMethod(.monotone)
-                        LineMark(x: .value("Дата", p.date, unit: .day), y: .value("ATL", p.atl), series: .value("Ряд", atlName))
-                            .foregroundStyle(by: .value("Ряд", atlName))
-                            .interpolationMethod(.monotone)
-                    }
-                }
-                .chartForegroundStyleScale([ctlName: ctlColor, atlName: atlColor, loadName: Color.gray])
-                .frame(height: 210)
-            }
-            Card(title: tr("Свежесть (TSB)", "Form (TSB)"),
-                 subtitle: tr("Выше 0 — свежесть, от −10 до −30 — продуктивная нагрузка, ниже −30 — перегрузка", "Above 0 is fresh, −10 to −30 is productive, below −30 is overreaching")) {
-                Chart {
-                    RectangleMark(xStart: .value("с", pts.first?.date ?? Date()), xEnd: .value("по", pts.last?.date ?? Date()),
-                                  yStart: .value("н", -30), yEnd: .value("в", -10))
-                        .foregroundStyle(Palette.rest.opacity(0.10))
-                    ForEach(pts) { p in
-                        AreaMark(x: .value("Дата", p.date, unit: .day), y: .value("TSB", p.tsb))
-                            .foregroundStyle(tsbColor.opacity(0.25))
-                            .interpolationMethod(.monotone)
-                        LineMark(x: .value("Дата", p.date, unit: .day), y: .value("TSB", p.tsb))
-                            .foregroundStyle(tsbColor)
-                            .interpolationMethod(.monotone)
-                    }
-                    RuleMark(y: .value("0", 0)).foregroundStyle(.secondary)
-                }
-                .frame(height: 160)
-            }
-        }
+        PMCCard(pmc: rep.pmc, ctlColor: ctlColor, atlColor: atlColor, tsbColor: tsbColor)
     }
 
     private func acwrCard(_ rep: TrainingReport) -> some View {
@@ -280,5 +241,126 @@ struct ACWRBar: View {
             }
         }
         .frame(height: 14)
+    }
+}
+
+/// Форма, усталость и свежесть с выбором периода и касанием по графику
+struct PMCCard: View {
+    var pmc: [DayLoad]
+    var ctlColor: Color
+    var atlColor: Color
+    var tsbColor: Color
+
+    @State private var period: ChartPeriod = .month
+    @State private var selected: Date?
+
+    private let periods: [ChartPeriod] = [.week, .month, .half, .year]
+
+    var body: some View {
+        let (a, b) = period.range(now: Date())
+        let pts = pmc.filter { $0.date >= a && $0.date < b }
+        let sel = selected.flatMap { s in pts.min { abs($0.date.addingTimeInterval(43200).timeIntervalSince(s)) < abs($1.date.addingTimeInterval(43200).timeIntervalSince(s)) } }
+        let ctlName = tr("Форма", "Fitness"), atlName = tr("Усталость", "Fatigue"), loadName = tr("Нагрузка дня", "Daily load")
+        let barUnit: Calendar.Component = period == .year ? .weekOfYear : .day
+        let bars = loadBars(pts, unit: barUnit)
+        return VStack(spacing: 16) {
+            Card(title: tr("Форма и усталость", "Fitness and fatigue"),
+                 subtitle: period == .year ? tr("Столбики — средняя нагрузка дня за неделю (hrTSS)", "Bars show average daily load per week (hrTSS)")
+                                           : tr("Столбики — нагрузка дня (hrTSS)", "Bars show daily load (hrTSS)")) {
+                Picker("", selection: $period) {
+                    ForEach(periods) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                header(sel, a, b, pts)
+                Chart {
+                    ForEach(bars, id: \.0) { d in
+                        BarMark(x: .value("Дата", d.0, unit: barUnit), y: .value("Нагрузка", d.1))
+                            .foregroundStyle(by: .value("Ряд", loadName))
+                            .opacity(0.35)
+                    }
+                    ForEach(pts) { p in
+                        LineMark(x: .value("Дата", p.date, unit: .day), y: .value("CTL", p.ctl), series: .value("Ряд", ctlName))
+                            .foregroundStyle(by: .value("Ряд", ctlName))
+                            .interpolationMethod(.monotone)
+                        LineMark(x: .value("Дата", p.date, unit: .day), y: .value("ATL", p.atl), series: .value("Ряд", atlName))
+                            .foregroundStyle(by: .value("Ряд", atlName))
+                            .interpolationMethod(.monotone)
+                    }
+                    if let sel {
+                        RuleMark(x: .value("Выбор", sel.date, unit: .day)).foregroundStyle(Color.secondary.opacity(0.4))
+                    }
+                }
+                .chartForegroundStyleScale([ctlName: ctlColor, atlName: atlColor, loadName: Color.gray])
+                .chartXScale(domain: a...b)
+                .chartXAxis { axis(a, b) }
+                .chartXSelection(value: $selected)
+                .sensoryFeedback(.selection, trigger: sel?.date)
+                .frame(height: 220)
+            }
+            Card(title: tr("Свежесть (TSB)", "Form (TSB)"),
+                 subtitle: tr("Выше 0 — свежесть, от −10 до −30 — продуктивная нагрузка, ниже −30 — перегрузка", "Above 0 is fresh, −10 to −30 is productive, below −30 is overreaching")) {
+                Chart {
+                    RectangleMark(xStart: .value("с", a), xEnd: .value("по", b),
+                                  yStart: .value("н", -30), yEnd: .value("в", -10))
+                        .foregroundStyle(Palette.rest.opacity(0.10))
+                    ForEach(pts) { p in
+                        AreaMark(x: .value("Дата", p.date, unit: .day), y: .value("TSB", p.tsb))
+                            .foregroundStyle(tsbColor.opacity(0.25))
+                            .interpolationMethod(.monotone)
+                        LineMark(x: .value("Дата", p.date, unit: .day), y: .value("TSB", p.tsb))
+                            .foregroundStyle(tsbColor)
+                            .interpolationMethod(.monotone)
+                    }
+                    RuleMark(y: .value("0", 0)).foregroundStyle(.secondary)
+                    if let sel {
+                        RuleMark(x: .value("Выбор", sel.date, unit: .day)).foregroundStyle(Color.secondary.opacity(0.4))
+                        PointMark(x: .value("Дата", sel.date, unit: .day), y: .value("TSB", sel.tsb)).foregroundStyle(tsbColor)
+                    }
+                }
+                .chartXScale(domain: a...b)
+                .chartXAxis { axis(a, b) }
+                .chartXSelection(value: $selected)
+                .frame(height: 160)
+            }
+        }
+        .onChange(of: period) { selected = nil }
+    }
+
+    private func axis(_ a: Date, _ b: Date) -> some AxisContent {
+        AxisMarks(values: period.axisDates(a, b)) { v in
+            AxisGridLine()
+            AxisValueLabel(anchor: .topLeading) {
+                if let d = v.as(Date.self) { Text(period.axisLabel(d)) }
+            }
+        }
+    }
+
+    private func loadBars(_ pts: [DayLoad], unit: Calendar.Component) -> [(Date, Double)] {
+        guard unit != .day else { return pts.map { ($0.date, $0.load) } }
+        let cal = Calendar.current
+        var g: [Date: [Double]] = [:]
+        for p in pts { g[cal.dateInterval(of: unit, for: p.date)?.start ?? p.date, default: []].append(p.load) }
+        return g.map { ($0.key, mean($0.value)) }.sorted { $0.0 < $1.0 }
+    }
+
+    private func header(_ sel: DayLoad?, _ a: Date, _ b: Date, _ pts: [DayLoad]) -> some View {
+        let p = sel ?? pts.last
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 16) {
+                item(tr("Форма", "Fitness"), p.map { "\(Int($0.ctl.rounded()))" } ?? "—", ctlColor)
+                item(tr("Усталость", "Fatigue"), p.map { "\(Int($0.atl.rounded()))" } ?? "—", atlColor)
+                item(tr("Свежесть", "Form"), p.map { Fmt.signed($0.tsb) } ?? "—", tsbColor)
+                item(tr("Нагрузка", "Load"), p.map { "\(Int($0.load.rounded()))" } ?? "—", .secondary)
+            }
+            Text(sel.map { ChartPeriod.week.bucketLabel($0.date) } ?? period.rangeLabel(a, b))
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func item(_ name: String, _ value: String, _ c: Color) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(name).font(.caption2).foregroundStyle(.secondary)
+            Text(value).font(.headline).monospacedDigit().foregroundStyle(c)
+        }
     }
 }

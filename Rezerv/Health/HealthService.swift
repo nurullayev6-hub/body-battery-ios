@@ -1,5 +1,6 @@
 import Foundation
 import HealthKit
+import CoreLocation
 
 /// Чтение Apple Health (HealthKit) и раскладка данных в модель движка.
 final class HealthService {
@@ -235,7 +236,7 @@ final class HealthService {
 
     // MARK: История для аналитики нагрузки
 
-    /// 180 дней тренировок (поминутный пульс) и 90 дней дневных показателей.
+    /// Год тренировок (поминутный пульс) и дневных показателей.
     func loadHistory(now: Date, cache: LoadCache) async throws -> TrainingHistory {
         let cal = Calendar.current
         let today = cal.startOfDay(for: now)
@@ -288,6 +289,7 @@ final class HealthService {
             days[k].sleepMin = main.asleep.rounded()
             let ref = cal.date(byAdding: .hour, value: -6, to: days[k].date)!  // 18:00 накануне
             days[k].sleepOnset = main.s.timeIntervalSince(ref) / 60
+            days[k].sleepWake = main.e.timeIntervalSince(ref) / 60
             nightSpan[k] = (main.s, main.e)
         }
 
@@ -391,6 +393,21 @@ final class HealthService {
 
     // MARK: Тренировка → поминутный поток
 
+    /// Точки маршрута тренировки (если часы писали GPS)
+    func routeLocations(_ w: HKWorkout) async -> [CLLocation] {
+        let d = HKSampleQueryDescriptor(predicates: [.sample(type: HKSeriesType.workoutRoute(), predicate: HKQuery.predicateForObjects(from: w))],
+                                        sortDescriptors: [])
+        guard let routes = try? await d.result(for: store) else { return [] }
+        var out: [CLLocation] = []
+        for case let r as HKWorkoutRoute in routes {
+            let q = HKWorkoutRouteQueryDescriptor(r)
+            do {
+                for try await l in q.results(for: store) { out.append(l) }
+            } catch { continue }
+        }
+        return out.sorted { $0.timestamp < $1.timestamp }
+    }
+
     private func record(for w: HKWorkout, minute: (Date) -> Int, cache: WorkoutCache, hrSamples: [HKQuantitySample]?) async throws -> WorkoutRecord {
         let startM = minute(w.startDate), endM = minute(w.endDate)
         if var cached = cache.get(w.uuid) {
@@ -446,6 +463,29 @@ final class HealthService {
 
         let elevTotal = (w.metadata?[HKMetadataKeyElevationAscended] as? HKQuantity)?.doubleValue(for: .meter()) ?? 0
         let totalDist = dist.reduce(0, +)
+        // Высота по маршруту часов (GPS + барометр): средняя за каждую минуту
+        var ele = [Double?](repeating: nil, count: dur)
+        if info.isRun || info.isWalk || info.isBike {
+            var eSum = [Double](repeating: 0, count: dur), eCnt = [Double](repeating: 0, count: dur)
+            for l in await routeLocations(w) where l.verticalAccuracy >= 0 {
+                let i = Int(l.timestamp.timeIntervalSince(a) / 60)
+                if i >= 0 && i < dur { eSum[i] += l.altitude; eCnt[i] += 1 }
+            }
+            for i in 0..<dur where eCnt[i] > 0 { ele[i] = eSum[i] / eCnt[i] }
+        }
+        // Набор высоты: сумма подъёмов между минутами, подогнанная под итог Apple, если он есть
+        var gainCum = [Double](repeating: 0, count: dur)
+        if ele.contains(where: { $0 != nil }) {
+            var g = 0.0, prev: Double? = nil
+            for i in 0..<dur {
+                if let e = ele[i] { if let p = prev, e > p { g += e - p }; prev = e }
+                gainCum[i] = g
+            }
+            if elevTotal > 0 && g > 0 { for i in 0..<dur { gainCum[i] *= elevTotal / g } }
+        } else if totalDist > 0 {
+            var c = 0.0
+            for i in 0..<dur { c += dist[i]; gainCum[i] = elevTotal * c / totalDist }
+        }
         var stream: [WorkoutPoint] = []
         var lastHR: Double? = nil, cum = 0.0
         for i in 0..<dur {
@@ -453,7 +493,7 @@ final class HealthService {
             lastHR = h ?? lastHR
             cum += dist[i]
             stream.append(WorkoutPoint(t: i, hr: h, speed: dist[i] / 60, cadence: cad[i], distance: cum,
-                                       elevGain: totalDist > 0 ? elevTotal * cum / totalDist : 0, ele: nil))
+                                       elevGain: gainCum[i], ele: ele[i]))
         }
         // первые минуты без пульса заполняем первым известным
         if let first = stream.first(where: { $0.hr != nil })?.hr {
@@ -509,7 +549,7 @@ final class WorkoutCache {
     private let url: URL = {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent("workouts-v2.json")
+        return dir.appendingPathComponent("workouts-v3.json")
     }()
 
     init() {
@@ -543,7 +583,7 @@ final class LoadCache {
     func put(_ r: LoadWorkout) { items[r.id] = r; dirty = true }
     func save() {
         guard dirty else { return }
-        let cutoff = Date().addingTimeInterval(-200 * 86400)
+        let cutoff = Date().addingTimeInterval(-400 * 86400)
         items = items.filter { $0.value.start > cutoff }
         if let d = try? JSONEncoder().encode(items) { try? d.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) }
         dirty = false

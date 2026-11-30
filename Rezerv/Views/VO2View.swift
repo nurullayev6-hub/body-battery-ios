@@ -3,6 +3,7 @@ import Charts
 
 struct VO2View: View {
     @EnvironmentObject var model: AppModel
+    @State private var vo2Sel: Date?
 
     var body: some View {
             ScrollView {
@@ -54,8 +55,23 @@ struct VO2View: View {
         let est = model.runs.compactMap { r in r.estimate.value.map { (r.workout.startDate, $0) } }
         let apple = (model.raw?.vo2Apple ?? []).map { (model.date($0.t), $0.value) }
         let perRun = tr("По пробежке", "Per run")
+        let all: [(Date, Double, String)] = est.map { ($0.0, $0.1, perRun) } + apple.map { ($0.0, $0.1, "Apple") }
+        let sel = vo2Sel.flatMap { s in all.min { abs($0.0.timeIntervalSince(s)) < abs($1.0.timeIntervalSince(s)) } }
         return Card(title: tr("Динамика за 90 дней", "90-day trend")) {
+            if let sel {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(Fmt.one(sel.1)).font(.title2.weight(.semibold)).monospacedDigit()
+                    Text(tr("мл/кг/мин", "ml/kg/min")).font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Text(Fmt.date(sel.0) + " · " + sel.2).font(.caption).foregroundStyle(.secondary)
+                }
+            } else {
+                Text(tr("Нажмите на точку, чтобы увидеть дату и значение", "Touch a point to see its date and value")).font(.caption).foregroundStyle(.secondary)
+            }
             Chart {
+                if let sel {
+                    RuleMark(x: .value("Выбор", sel.0)).foregroundStyle(Color.secondary.opacity(0.4))
+                }
                 ForEach(est, id: \.0) { p in
                     PointMark(x: .value("Дата", p.0), y: .value("VO2max", p.1))
                         .foregroundStyle(by: .value("Источник", perRun))
@@ -68,6 +84,7 @@ struct VO2View: View {
             }
             .chartForegroundStyleScale([perRun: Palette.accent, "Apple": Color.gray])
             .chartYScale(domain: .automatic(includesZero: false))
+            .chartXSelection(value: $vo2Sel)
             .frame(height: 190)
         }
     }

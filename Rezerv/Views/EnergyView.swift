@@ -154,11 +154,26 @@ struct EnergyView: View {
 struct LevelChart: View {
     var points: [EnergyPoint]
     var base: Date
+    @State private var selected: Date?
 
     private func d(_ m: Int) -> Date { base.addingTimeInterval(TimeInterval(m * 60)) }
 
     var body: some View {
-        Card(title: tr("Уровень за сутки", "Level over the day")) {
+        let sel: EnergyPoint? = selected.flatMap { s in
+            let m = Int(s.timeIntervalSince(base) / 60)
+            return points.min { abs($0.m - m) < abs($1.m - m) }
+        }
+        return Card(title: tr("Уровень за сутки", "Level over the day")) {
+            if let sel {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("\(Int(sel.level.rounded()))").font(.title2.weight(.semibold)).monospacedDigit().foregroundStyle(Palette.level(sel.level))
+                    Spacer()
+                    Text(Fmt.time(d(sel.m)) + " · " + sel.kind.title + (sel.hr.map { " · \(Int($0)) " + tr("уд/мин", "bpm") } ?? ""))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            } else {
+                Text(tr("Нажмите и ведите пальцем по графику", "Touch and drag on the chart")).font(.caption).foregroundStyle(.secondary)
+            }
             Chart {
                 ForEach(points, id: \.m) { p in
                     AreaMark(x: .value("Время", d(p.m)), y: .value("Резерв", p.level))
@@ -172,7 +187,13 @@ struct LevelChart: View {
                                   yStart: .value("н", -12), yEnd: .value("в", -4))
                         .foregroundStyle(Palette.kind(p.kind))
                 }
+                if let sel {
+                    RuleMark(x: .value("Выбор", d(sel.m))).foregroundStyle(Color.secondary.opacity(0.4))
+                    PointMark(x: .value("Время", d(sel.m)), y: .value("Резерв", sel.level))
+                        .foregroundStyle(Palette.accent).symbolSize(60)
+                }
             }
+            .chartXSelection(value: $selected)
             .chartYScale(domain: -12...100)
             .chartYAxis {
                 AxisMarks(values: [0, 25, 50, 75, 100]) { _ in AxisGridLine(); AxisValueLabel() }

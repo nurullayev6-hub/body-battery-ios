@@ -16,7 +16,7 @@ struct TodayView: View {
                         HStack(spacing: 12) {
                             if model.historyLoading { ProgressView() }
                             Text(model.historyLoading
-                                 ? tr("Считаю нагрузку и нормы за 180 дней. Первый раз это занимает до минуты.", "Computing load and baselines for 180 days. The first time takes up to a minute.")
+                                 ? tr("Считаю нагрузку и нормы за год. Первый раз это занимает до пары минут.", "Computing load and baselines for a year. The first time can take a couple of minutes.")
                                  : tr("Нет данных для аналитики. Проверьте доступ к Здоровью в настройках iPhone.", "No data for analytics yet. Check Health access in iPhone Settings."))
                                 .foregroundStyle(.secondary)
                         }

@@ -147,7 +147,27 @@ final class AppModel: ObservableObject {
 
     func recomputeTraining() {
         guard let history else { return }
-        report = TrainingEngine.compute(history, runs: raw?.allWorkouts ?? [], profile: profile, vo2: currentVO2)
+        report = TrainingEngine.compute(patched(history), runs: raw?.allWorkouts ?? [], profile: profile, vo2: currentVO2)
+    }
+
+    /// Дополняет последние дни истории данными недели (если долгая выборка что-то не вернула):
+    /// HRV за ночь или за день, пульс покоя и сон. Так «Сегодня» и «Сон» показывают одно и то же.
+    private func patched(_ h: TrainingHistory) -> TrainingHistory {
+        guard let raw else { return h }
+        var h = h
+        let cal = Calendar.current
+        for k in 0...7 {
+            let d = cal.startOfDay(for: dayDate(k))
+            guard let i = h.days.lastIndex(where: { cal.isDate($0.date, inSameDayAs: d) }) else { continue }
+            let n = night(endingOn: k)
+            if h.days[i].hrv == nil {
+                let dayVals = raw.hrv.filter { $0.t >= k * 1440 && $0.t < (k + 1) * 1440 }.map(\.value)
+                h.days[i].hrv = n?.hrvAvg ?? (dayVals.isEmpty ? nil : mean(dayVals))
+            }
+            if h.days[i].rhr == nil, k < raw.restingHR.count { h.days[i].rhr = raw.restingHR[k] }
+            if h.days[i].sleepMin == nil, let n, n.asleep >= 60 { h.days[i].sleepMin = Double(n.asleep) }
+        }
+        return h
     }
 
     // MARK: Удобные выборки
@@ -183,6 +203,13 @@ final class AppModel: ObservableObject {
     var displayVO2: Double? { appleVO2 ?? currentVO2 }
 
     var currentLevel: Double? { result?.series.last?.level }
+
+    /// Замеры HRV за сегодняшние сутки — для периода «Д»
+    var hrvToday: [SeriesPoint] {
+        guard let raw else { return [] }
+        let from = (raw.days - 1) * 1440
+        return raw.hrv.filter { $0.t >= from }.map { SeriesPoint(date: date($0.t), value: $0.value) }
+    }
 
     private func notifyIfLow() {
         guard lowAlert, let l = currentLevel, l < 25 else { return }

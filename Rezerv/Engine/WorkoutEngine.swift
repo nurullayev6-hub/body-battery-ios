@@ -21,9 +21,24 @@ func kcalPerMin(_ hr: Double, _ P: Profile) -> Double {
 struct Split: Identifiable {
     var id: Double { km }
     var km: Double
-    var sec: Double
+    var sec: Double          // сек на км
     var hr: Int
     var partial: Bool
+    var from: Int = 0        // минута начала отрезка
+    var to: Int = 0          // минута конца (не включая)
+    var cadence: Int = 0     // шаг/мин
+    var elevGain: Int? = nil // набор высоты, м (если есть высота по маршруту)
+    var gap: Double? = nil   // темп с учётом уклона, сек/км
+
+    var meters: Double { partial ? (km - floor(km)) * 1000 : 1000 }
+}
+
+/// Цена бега на уклоне относительно ровного места (Minetti et al., 2002).
+/// grade — уклон в долях (0,05 = 5%), ограничен ±0,3.
+func gradeCostFactor(_ grade: Double) -> Double {
+    let i = max(-0.3, min(0.3, grade))
+    let c = 155.4 * pow(i, 5) - 30.4 * pow(i, 4) - 43.3 * pow(i, 3) + 46.3 * i * i + 19.5 * i + 3.6
+    return c / 3.6
 }
 
 struct WorkoutAnalysis {
@@ -63,18 +78,40 @@ enum WorkoutEngine {
         let run = w.isRun && dist > 300
         var splits: [Split] = []
         if run {
-            var next = 1000.0, lastT = 0, lastHR: [Double] = []
-            for p in st {
-                if let h = p.hr { lastHR.append(h) }
-                if p.distance >= next {
-                    splits.append(Split(km: next / 1000, sec: Double(p.t + 1 - lastT) * 60, hr: Int(mean(lastHR).rounded()), partial: false))
-                    lastT = p.t + 1; lastHR = []; next += 1000
+            let hasEle = st.contains { $0.ele != nil }
+            func make(_ a: Int, _ b: Int, km: Double, meters: Double, partial: Bool) -> Split {
+                let seg = Array(st[a..<b])
+                let hr = seg.compactMap(\.hr)
+                let mins = Double(b - a)
+                var sp = Split(km: km, sec: mins * 60 * 1000 / max(1, meters), hr: hr.isEmpty ? 0 : Int(mean(hr).rounded()), partial: partial)
+                sp.from = a; sp.to = b
+                let cad = seg.map(\.cadence).filter { $0 > 0 }
+                sp.cadence = cad.isEmpty ? 0 : Int(mean(cad).rounded())
+                let g0 = a > 0 ? st[a - 1].elevGain : 0
+                if hasEle {
+                    sp.elevGain = Int((seg.last!.elevGain - g0).rounded())
+                    // эквивалентная дистанция на ровном месте: каждая минута с её уклоном
+                    var flat = 0.0, prev = a > 0 ? st[a - 1].ele : seg.first?.ele
+                    for q in seg {
+                        let d = q.speed * 60
+                        let grade = (d > 5 && q.ele != nil && prev != nil) ? (q.ele! - prev!) / d : 0
+                        flat += d * gradeCostFactor(grade)
+                        if q.ele != nil { prev = q.ele }
+                    }
+                    if flat > 0 { sp.gap = mins * 60 * 1000 / flat }
+                } else {
+                    sp.gap = sp.sec
                 }
+                return sp
+            }
+            var next = 1000.0, lastT = 0
+            for p in st where p.distance >= next {
+                splits.append(make(lastT, p.t + 1, km: next / 1000, meters: 1000, partial: false))
+                lastT = p.t + 1; next += 1000
             }
             let rest = dist - (next - 1000)
-            if rest > 150 {
-                splits.append(Split(km: (dist / 10).rounded() / 100, sec: Double(st.count - lastT) * 60 * 1000 / rest,
-                                    hr: Int(mean(lastHR).rounded()), partial: true))
+            if rest > 150 && lastT < st.count {
+                splits.append(make(lastT, st.count, km: (dist / 10).rounded() / 100, meters: rest, partial: true))
             }
         }
         if let k = w.kcal { kcal = k }
