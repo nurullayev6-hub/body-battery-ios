@@ -167,9 +167,19 @@ final class AppModel: ObservableObject {
 
     func date(_ minute: Int) -> Date { (raw?.base ?? Date()).addingTimeInterval(TimeInterval(minute * 60)) }
 
+    /// Собственная оценка по пробежкам (метод «пульс–скорость»)
     var currentVO2: Double? {
         VO2Engine.smoothed(runs.map { ($0.workout.start, $0.estimate) }, at: endMinute)
     }
+
+    /// Кардиофитнес Apple Watch за последние 60 дней
+    var appleVO2: Double? {
+        guard let last = raw?.vo2Apple.last, endMinute - last.t <= 60 * 1440 else { return nil }
+        return last.value
+    }
+
+    /// Главный VO2max на экранах: значение Apple, если есть, иначе собственная оценка
+    var displayVO2: Double? { appleVO2 ?? currentVO2 }
 
     var currentLevel: Double? { result?.series.last?.level }
 

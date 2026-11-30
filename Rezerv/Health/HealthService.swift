@@ -76,10 +76,49 @@ final class HealthService {
         return try await d.result(for: store)
     }
 
+    /// Тренировки без дублей и «мусора» сторонних приложений
     func workouts(_ a: Date, _ b: Date) async throws -> [HKWorkout] {
         let d = HKSampleQueryDescriptor(predicates: [.workout(predicate(a, b))],
                                         sortDescriptors: [SortDescriptor(\.startDate)])
-        return try await d.result(for: store)
+        return Self.clean(try await d.result(for: store))
+    }
+
+    static func isApple(_ w: HKWorkout) -> Bool {
+        w.sourceRevision.source.bundleIdentifier.lowercased().hasPrefix("com.apple")
+    }
+
+    /// 1) Записи сторонних приложений без дистанции и калорий (например, DJI Fly пишет «бег» на время полёта дрона) отбрасываем.
+    /// 2) Если две тренировки перекрываются больше чем на половину более длинной (Strava копирует тренировку часов),
+    ///    оставляем одну: сначала записанную самими Apple Watch, затем более длинную.
+    static func clean(_ list: [HKWorkout]) -> [HKWorkout] {
+        let energy = HKQuantityType(.activeEnergyBurned)
+        let distTypes = [HKQuantityType(.distanceWalkingRunning), HKQuantityType(.distanceCycling), HKQuantityType(.distanceSwimming)]
+        func hasData(_ w: HKWorkout) -> Bool {
+            if (w.statistics(for: energy)?.sumQuantity()?.doubleValue(for: .kilocalorie()) ?? 0) > 1 { return true }
+            return distTypes.contains { (w.statistics(for: $0)?.sumQuantity()?.doubleValue(for: .meter()) ?? 0) > 50 }
+        }
+        let real = list.filter { w in w.duration >= 3 * 60 && (isApple(w) || hasData(w)) }
+        let ranked = real.sorted { x, y in
+            if isApple(x) != isApple(y) { return isApple(x) }
+            return x.duration > y.duration
+        }
+        var kept: [HKWorkout] = []
+        for w in ranked {
+            let dup = kept.contains { k in
+                let o = min(w.endDate, k.endDate).timeIntervalSince(max(w.startDate, k.startDate))
+                return o > 0.5 * max(w.duration, k.duration)
+            }
+            if !dup { kept.append(w) }
+        }
+        return kept.sorted { $0.startDate < $1.startDate }
+    }
+
+    /// Образцы одного источника: дистанцию и шаги пишут и iPhone, и часы, сумма двух источников удваивает скорость.
+    /// Берём источник самой тренировки, а если у него нет образцов — источник с наибольшим количеством.
+    static func oneSource(_ samples: [HKQuantitySample], prefer: HKSource) -> [HKQuantitySample] {
+        let groups = Dictionary(grouping: samples) { $0.sourceRevision.source.bundleIdentifier }
+        if let own = groups[prefer.bundleIdentifier], !own.isEmpty { return own }
+        return groups.values.max { $0.count < $1.count } ?? []
     }
 
     func statistics(_ type: HKQuantityType, _ a: Date, _ b: Date, every: DateComponents,
@@ -115,11 +154,11 @@ final class HealthService {
         if let h = try? await quantitySamples(hrv, d30, now), !h.isEmpty {
             P.hrvBaseline = (mean(h.map { $0.quantity.doubleValue(for: ms) }) * 10).rounded() / 10
         }
-        // Макс. пульс: второй по величине дневной максимум за 180 дней (один выброс датчика отбрасываем)
+        // Макс. пульс: третий по величине дневной максимум за 180 дней (единичные выбросы датчика отбрасываем)
         if let s = try? await statistics(heartRate, now.addingTimeInterval(-180 * 86400), now,
                                          every: DateComponents(day: 1), options: .discreteMax) {
             let peaks = s.compactMap { $0.maximumQuantity()?.doubleValue(for: bpm) }.sorted(by: >)
-            if peaks.count >= 2, peaks[1] >= tanaka - 15, peaks[1] <= 220 { P.maxHR = peaks[1].rounded() }
+            if peaks.count >= 3, peaks[2] >= tanaka - 15, peaks[2] <= 220 { P.maxHR = peaks[2].rounded() }
         }
         return P
     }
@@ -398,10 +437,11 @@ final class HealthService {
         }
         var dist = [Double](repeating: 0, count: dur), cad = [Double](repeating: 0, count: dur)
         if info.isRun || info.isWalk {
-            dist = perMinute(try await quantitySamples(distanceRun, a, b), unit: .meter())
-            cad = perMinute(try await quantitySamples(steps, a, b), unit: .count())
+            let src = w.sourceRevision.source
+            dist = perMinute(Self.oneSource(try await quantitySamples(distanceRun, a, b), prefer: src), unit: .meter())
+            cad = perMinute(Self.oneSource(try await quantitySamples(steps, a, b), prefer: src), unit: .count())
         } else if info.isBike {
-            dist = perMinute(try await quantitySamples(distanceBike, a, b), unit: .meter())
+            dist = perMinute(Self.oneSource(try await quantitySamples(distanceBike, a, b), prefer: w.sourceRevision.source), unit: .meter())
         }
 
         let elevTotal = (w.metadata?[HKMetadataKeyElevationAscended] as? HKQuantity)?.doubleValue(for: .meter()) ?? 0
@@ -469,7 +509,7 @@ final class WorkoutCache {
     private let url: URL = {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent("workouts-v1.json")
+        return dir.appendingPathComponent("workouts-v2.json")
     }()
 
     init() {
@@ -493,7 +533,7 @@ final class LoadCache {
     private let url: URL = {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent("loads-v1.json")
+        return dir.appendingPathComponent("loads-v2.json")
     }()
 
     init() {
