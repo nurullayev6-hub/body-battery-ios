@@ -129,6 +129,8 @@ test("ingest + MCP handshake + tools", async () => {
   assert.deepEqual((await call(e, "rezerv_day_detail", {})).series5min.hr, [60, 61]);
   assert.equal((await call(e, "rezerv_performance")).vo2max.estimate, 48);
   assert.equal((await call(e, "rezerv_data_coverage")).days.n, 60);
+  await worker.fetch(req("/v1/ingest", { workouts: [] }, auth), e);
+  assert.equal((await call(e, "rezerv_data_coverage")).timezone, "Asia/Tashkent");
 
   const s = await call(e, "rezerv_note_save", { text: "Цель: полумарафон в апреле", kind: "goal" });
   assert.ok(s.id);
