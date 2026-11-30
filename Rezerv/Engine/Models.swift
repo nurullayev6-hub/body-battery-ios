@@ -160,7 +160,7 @@ struct EnergyResult {
     var nights: [Night?]
 }
 
-// MARK: - История для тренировочной аналитики (180 дней тренировок, 90 дней показателей)
+// MARK: - История для тренировочной аналитики (год тренировок и дневных показателей)
 
 enum SportGroup: String, Codable, CaseIterable {
     case run, ride, walk, swim, strength, team, other
@@ -200,12 +200,13 @@ struct DailyHealth: Codable, Equatable {
     var hrv: Double?          // SDNN, мс, по возможности за ночь
     var sleepMin: Double?     // минуты сна в основной ночной сессии
     var sleepOnset: Double?   // время засыпания, минуты от 18:00 предыдущего дня
+    var sleepWake: Double?    // время пробуждения, минуты от 18:00 предыдущего дня
     var resp: Double?         // дыхание во сне/за день, вдох/мин
 }
 
 struct TrainingHistory {
-    static let workoutDays = 180
-    static let healthDays = 90
+    static let workoutDays = 365
+    static let healthDays = 365
 
     var today: Date               // полночь сегодняшнего дня
     var workouts: [LoadWorkout]   // по возрастанию даты

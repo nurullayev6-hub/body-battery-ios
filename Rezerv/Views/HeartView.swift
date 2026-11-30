@@ -73,21 +73,7 @@ struct HeartView: View {
     }
 
     private func dayChart(_ pts: [EnergyPoint]) -> some View {
-        Card(title: tr("Пульс за сутки", "Heart rate today"), subtitle: tr("Цвет точки показывает состояние", "Dot color shows the state")) {
-            Chart {
-                ForEach(pts, id: \.m) { p in
-                    PointMark(x: .value("Время", model.date(p.m)), y: .value("Пульс", p.hr ?? 0))
-                        .symbolSize(10)
-                        .foregroundStyle(Palette.kind(p.kind))
-                }
-                RuleMark(y: .value("Покоя", model.profile.restingHR))
-                    .lineStyle(StrokeStyle(dash: [4])).foregroundStyle(.secondary)
-            }
-            .chartXAxis {
-                AxisMarks(values: .stride(by: .hour, count: 6)) { _ in AxisGridLine(); AxisValueLabel(format: .dateTime.hour()) }
-            }
-            .frame(height: 200)
-        }
+        HeartDayChart(pts: pts, base: model.raw?.base ?? Date(), restingHR: model.profile.restingHR)
     }
 
     private func byState(_ pts: [EnergyPoint]) -> some View {
@@ -128,25 +114,64 @@ struct HeartView: View {
         }
     }
 
-    private func trends() -> some View {
-        let rhr: [(Int, Double)] = (1...7).compactMap { k in (model.raw?.restingHR[k] ?? nil).map { (k, $0) } }
-        let rhrName = tr("Пульс покоя", "Resting HR")
-        let hrv: [(Int, Double)] = (1...7).compactMap { k in model.night(endingOn: k)?.hrvAvg.map { (k, $0) } }
-        return Card(title: tr("Неделя: пульс покоя и HRV", "Week: resting HR and HRV"), subtitle: tr("HRV — среднее за ночь", "HRV is the overnight average")) {
-            Chart {
-                ForEach(rhr, id: \.0) { r in
-                    LineMark(x: .value("День", Fmt.dayShort(model.dayDate(r.0))), y: .value("Значение", r.1), series: .value("Ряд", rhrName))
-                        .foregroundStyle(by: .value("Ряд", rhrName))
-                        .symbol(.circle)
+    @ViewBuilder private func trends() -> some View {
+        if let rep = model.report {
+            PeriodChartCard(title: tr("Пульс покоя", "Resting heart rate"),
+                            note: tr("Полоса — ваш обычный диапазон за 60 дней. Нажмите и ведите пальцем по графику.", "The band is your usual 60-day range. Touch and drag on the chart."),
+                            chart: PeriodChart(unit: tr("уд/мин", "bpm"), color: Palette.heart, style: .line, initial: .month,
+                                               daily: rep.rhr.points, band: rep.rhr.band))
+            PeriodChartCard(title: tr("HRV по дням", "HRV by day"),
+                            note: tr("Среднее за ночь, если были замеры во сне, иначе за день. Д — сегодняшние замеры.", "Overnight average when measured during sleep, otherwise the day average. D shows today's readings."),
+                            chart: PeriodChart(unit: tr("мс", "ms"), color: Palette.sleep, style: .line,
+                                               periods: [.day, .week, .month, .half, .year], initial: .month,
+                                               daily: rep.hrv.points, dayPoints: model.hrvToday, band: rep.hrv.band))
+        }
+    }
+}
+
+/// Пульс за сутки: точки по состояниям, касание показывает время и пульс
+struct HeartDayChart: View {
+    var pts: [EnergyPoint]
+    var base: Date
+    var restingHR: Double
+    @State private var selected: Date?
+
+    private func d(_ m: Int) -> Date { base.addingTimeInterval(TimeInterval(m * 60)) }
+
+    var body: some View {
+        let sel: EnergyPoint? = selected.flatMap { s in
+            let m = Int(s.timeIntervalSince(base) / 60)
+            return pts.min { abs($0.m - m) < abs($1.m - m) }
+        }
+        return Card(title: tr("Пульс за сутки", "Heart rate today"), subtitle: tr("Цвет точки показывает состояние", "Dot color shows the state")) {
+            if let sel, let hr = sel.hr {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("\(Int(hr))").font(.title2.weight(.semibold)).monospacedDigit().foregroundStyle(Palette.kind(sel.kind))
+                    Text(tr("уд/мин", "bpm")).font(.subheadline).foregroundStyle(.secondary)
+                    Spacer()
+                    Text(Fmt.time(d(sel.m)) + " · " + sel.kind.title).font(.caption).foregroundStyle(.secondary)
                 }
-                ForEach(hrv, id: \.0) { r in
-                    LineMark(x: .value("День", Fmt.dayShort(model.dayDate(r.0))), y: .value("Значение", r.1), series: .value("Ряд", "HRV"))
-                        .foregroundStyle(by: .value("Ряд", "HRV"))
-                        .symbol(.square)
+            } else {
+                Text(tr("Нажмите и ведите пальцем по графику", "Touch and drag on the chart")).font(.caption).foregroundStyle(.secondary)
+            }
+            Chart {
+                ForEach(pts, id: \.m) { p in
+                    PointMark(x: .value("Время", d(p.m)), y: .value("Пульс", p.hr ?? 0))
+                        .symbolSize(sel?.m == p.m ? 60 : 10)
+                        .foregroundStyle(Palette.kind(p.kind))
+                }
+                RuleMark(y: .value("Покоя", restingHR))
+                    .lineStyle(StrokeStyle(dash: [4])).foregroundStyle(.secondary)
+                if let sel {
+                    RuleMark(x: .value("Выбор", d(sel.m))).foregroundStyle(Color.secondary.opacity(0.35))
                 }
             }
-            .chartForegroundStyleScale([rhrName: Palette.heart, "HRV": Palette.sleep])
-            .frame(height: 170)
+            .chartXAxis {
+                AxisMarks(values: .stride(by: .hour, count: 6)) { _ in AxisGridLine(); AxisValueLabel(format: .dateTime.hour()) }
+            }
+            .chartXSelection(value: $selected)
+            .environment(\.locale, Fmt.loc)
+            .frame(height: 200)
         }
     }
 }

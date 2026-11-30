@@ -235,7 +235,7 @@ final class HealthService {
 
     // MARK: История для аналитики нагрузки
 
-    /// 180 дней тренировок (поминутный пульс) и 90 дней дневных показателей.
+    /// Год тренировок (поминутный пульс) и дневных показателей.
     func loadHistory(now: Date, cache: LoadCache) async throws -> TrainingHistory {
         let cal = Calendar.current
         let today = cal.startOfDay(for: now)
@@ -288,6 +288,7 @@ final class HealthService {
             days[k].sleepMin = main.asleep.rounded()
             let ref = cal.date(byAdding: .hour, value: -6, to: days[k].date)!  // 18:00 накануне
             days[k].sleepOnset = main.s.timeIntervalSince(ref) / 60
+            days[k].sleepWake = main.e.timeIntervalSince(ref) / 60
             nightSpan[k] = (main.s, main.e)
         }
 
@@ -543,7 +544,7 @@ final class LoadCache {
     func put(_ r: LoadWorkout) { items[r.id] = r; dirty = true }
     func save() {
         guard dirty else { return }
-        let cutoff = Date().addingTimeInterval(-200 * 86400)
+        let cutoff = Date().addingTimeInterval(-400 * 86400)
         items = items.filter { $0.value.start > cutoff }
         if let d = try? JSONEncoder().encode(items) { try? d.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) }
         dirty = false

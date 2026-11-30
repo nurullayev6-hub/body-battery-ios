@@ -1,7 +1,7 @@
 import SwiftUI
 import Charts
 
-/// «Тренды»: HRV, пульс покоя, сон и дыхание за 90 дней относительно личной нормы
+/// «Тренды»: HRV, пульс покоя, сон и дыхание за год относительно личной нормы
 struct TrendsView: View {
     @EnvironmentObject var model: AppModel
 
@@ -10,23 +10,23 @@ struct TrendsView: View {
             VStack(spacing: 16) {
                 if let rep = model.report {
                     MetricCard(title: tr("Вариабельность пульса (HRV)", "Heart rate variability (HRV)"), unit: tr("мс", "ms"),
-                               color: Palette.sleep, trend: rep.hrv, digits: 0)
+                               color: Palette.sleep, trend: rep.hrv, digits: 0, dayPoints: model.hrvToday)
                     MetricCard(title: tr("Пульс покоя", "Resting heart rate"), unit: tr("уд/мин", "bpm"),
                                color: Palette.heart, trend: rep.rhr, digits: 0)
-                    MetricCard(title: tr("Сон", "Sleep"), unit: tr("ч", "h"), color: Palette.deep, trend: rep.sleep, digits: 1, goal: 8)
+                    MetricCard(title: tr("Сон", "Sleep"), unit: tr("ч", "h"), color: Palette.deep, trend: rep.sleep, digits: 1, goal: 8, style: .bar)
                     sleepSchedule(rep)
                     MetricCard(title: tr("Частота дыхания", "Respiratory rate"), unit: tr("вд/мин", "br/min"),
                                color: Palette.rest, trend: rep.resp, digits: 1)
                     Card(title: tr("Как читать", "How to read")) {
-                        Text(tr("Полоса — ваш обычный диапазон за 60 дней (среднее ± 1 стандартное отклонение). Линия — среднее за 7 дней. Важны не отдельные дни, а выход недельной линии из полосы.",
-                                "The band is your usual 60-day range (mean ± 1 standard deviation). The line is the 7-day average. Single days matter less than the weekly line leaving the band."))
+                        Text(tr("Переключайте период: Д — замеры за сегодня, Н и М — по дням, 6М — средние за неделю, Г — средние за месяц. Нажмите на график и ведите пальцем, чтобы увидеть значение и дату. Полоса — ваш обычный диапазон за 60 дней (среднее ± 1 стандартное отклонение): важны не отдельные дни, а долгий выход из полосы.",
+                                "Switch the period: D is today's readings, W and M are daily, 6M shows weekly averages, Y monthly averages. Touch and drag on a chart to see the value and date. The band is your usual 60-day range (mean ± 1 standard deviation): single days matter less than a long stretch outside it."))
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 } else {
                     Card {
                         HStack(spacing: 12) {
                             if model.historyLoading { ProgressView() }
-                            Text(tr("Загружаю данные за 90 дней…", "Loading 90 days of data…")).foregroundStyle(.secondary)
+                            Text(tr("Загружаю данные за год…", "Loading a year of data…")).foregroundStyle(.secondary)
                         }
                     }
                 }
@@ -66,19 +66,12 @@ struct MetricCard: View {
     var trend: MetricTrend
     var digits: Int
     var goal: Double? = nil
+    var style: PeriodChart.Style = .line
+    var dayPoints: [SeriesPoint] = []
 
     private func f(_ v: Double?) -> String {
         guard let v else { return "—" }
         return digits == 0 ? "\(Int(v.rounded()))" : Fmt.one(v)
-    }
-
-    private var rolling: [(date: Date, value: Double)] {
-        let s = trend.series
-        return s.indices.map { i -> (date: Date, value: Double) in
-            let from = s[i].date.addingTimeInterval(-6.5 * 86400)
-            let w = s[...i].filter { $0.date >= from }.map(\.value)
-            return (date: s[i].date, value: mean(w))
-        }
     }
 
     var body: some View {
@@ -88,30 +81,8 @@ struct MetricCard: View {
                 Stat(label: tr("7 дней", "7 days"), value: f(trend.avg7), unit: unit)
                 Stat(label: tr("30 дней", "30 days"), value: f(trend.avg30), unit: unit)
             }
-            if trend.series.count >= 3 {
-                Chart {
-                    if let b = trend.baseline, let sd = trend.sd, let first = trend.series.first?.date, let last = trend.series.last?.date {
-                        RectangleMark(xStart: .value("с", first), xEnd: .value("по", last),
-                                      yStart: .value("н", b - sd), yEnd: .value("в", b + sd))
-                            .foregroundStyle(color.opacity(0.12))
-                    }
-                    ForEach(trend.series, id: \.date) { p in
-                        PointMark(x: .value("Дата", p.date, unit: .day), y: .value("Значение", p.value))
-                            .symbolSize(14)
-                            .foregroundStyle(color.opacity(0.45))
-                    }
-                    ForEach(rolling, id: \.date) { p in
-                        LineMark(x: .value("Дата", p.date, unit: .day), y: .value("Среднее", p.value))
-                            .foregroundStyle(color)
-                            .interpolationMethod(.monotone)
-                    }
-                    if let goal {
-                        RuleMark(y: .value("Цель", goal)).lineStyle(StrokeStyle(dash: [4])).foregroundStyle(.secondary)
-                    }
-                }
-                .chartYScale(domain: .automatic(includesZero: false))
-                .frame(height: 170)
-            }
+            PeriodChart(unit: unit, color: color, digits: digits, style: style, initial: .month,
+                        daily: trend.points, dayPoints: dayPoints, band: trend.band, goal: goal)
             Text(verdictText).font(.caption).foregroundStyle(trend.verdict < 0 ? Palette.high : .secondary)
         }
     }

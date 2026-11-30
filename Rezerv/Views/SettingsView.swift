@@ -73,7 +73,7 @@ struct SettingsView: View {
                     LabeledContent(tr("HRV, дней за 90", "HRV days of 90"), value: "\(model.history?.days.filter { $0.hrv != nil }.count ?? 0)")
                     LabeledContent(tr("Ночей со сном", "Nights with sleep"), value: "\(r?.sleepWindows.compactMap { $0 }.count ?? 0)")
                     LabeledContent(tr("Пульс покоя, дней", "Resting HR days"), value: "\(r?.restingHR.compactMap { $0 }.count ?? 0)")
-                    LabeledContent(tr("Тренировок за 180 дней", "Workouts, 180 days"), value: "\(model.history?.workouts.count ?? 0)")
+                    LabeledContent(tr("Тренировок за год", "Workouts, 1 year"), value: "\(model.history?.workouts.count ?? 0)")
                     LabeledContent(tr("VO2max Apple, замеров", "Apple VO2max readings"), value: "\(r?.vo2Apple.count ?? 0)")
                 } header: {
                     Text(tr("Что пришло из Здоровья", "Data received from Health"))
