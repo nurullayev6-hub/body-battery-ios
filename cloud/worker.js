@@ -1,10 +1,13 @@
 // «Резерв Облако»: приём данных из приложения Резерв и MCP-сервер для Claude.
-// Cloudflare Worker + D1, без зависимостей. Один владелец: доступ по секрету REZERV_TOKEN.
+// Cloudflare Worker + D1, без зависимостей. Несколько пользователей: у каждого свой ключ,
+// созданный приложением; сервер хранит только SHA-256 ключа и видит данные строго по нему.
 //
-//   POST /v1/ingest            Authorization: Bearer <token>   — данные с iPhone
-//   GET  /v1/ping              Authorization: Bearer <token>   — проверка связи
-//   POST /mcp/<token>                                         — MCP (Streamable HTTP, без сессий)
-//   POST /mcp                  Authorization: Bearer <token>   — то же, токен в заголовке
+//   POST /v1/register  Bearer <ключ>, {"invite": "..."}  — регистрация ключа (нужен код приглашения REZERV_INVITE)
+//   POST /v1/ingest    Bearer <ключ>                      — данные с iPhone
+//   GET  /v1/ping      Bearer <ключ>                      — проверка связи
+//   POST /v1/delete    Bearer <ключ>                      — удалить все свои данные и ключ
+//   POST /mcp/<ключ>                                      — MCP (Streamable HTTP, без сессий)
+//   POST /mcp          Bearer <ключ>                      — то же, ключ в заголовке
 
 const SERVER = { name: "rezerv-cloud", version: "1.0.0" };
 const PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
@@ -33,29 +36,40 @@ async function route(request, env) {
       { headers: { "content-type": "text/plain; charset=utf-8" } });
   }
 
-  if (path === "/v1/ingest" || path === "/v1/ping") {
-    if (!authorized(bearer(request), env)) return json({ error: "unauthorized" }, 401);
-    if (path === "/v1/ping") return json({ ok: true, server: SERVER, coverage: await coverage(env.DB) });
+  if (path === "/v1/register") {
     if (request.method !== "POST") return json({ error: "method not allowed" }, 405);
+    const body = (await readJSON(request)) || {};
+    return register(env, bearer(request), body.invite);
+  }
+
+  if (path === "/v1/ingest" || path === "/v1/ping" || path === "/v1/delete") {
+    const u = await userFor(env, bearer(request));
+    if (!u) return json({ error: "unauthorized", message: "Key is not registered" }, 401);
+    const ctx = { db: env.DB, user: u };
+    if (path === "/v1/ping") return json({ ok: true, server: SERVER, coverage: await coverage(ctx) });
+    if (request.method !== "POST") return json({ error: "method not allowed" }, 405);
+    if (path === "/v1/delete") return json({ ok: true, deleted: await deleteUser(ctx) });
     const body = await readJSON(request);
     if (!body) return json({ error: "bad json" }, 400);
-    const res = await ingest(env.DB, body);
+    const res = await ingest(ctx, body);
     return json({ ok: true, ...res });
   }
 
   if (path === "/mcp" || path.startsWith("/mcp/")) {
     const token = path.startsWith("/mcp/") ? decodeURIComponent(path.slice(5)) : bearer(request);
-    if (!authorized(token, env)) return json({ error: "unauthorized" }, 401);
+    const u = await userFor(env, token);
+    if (!u) return json({ error: "unauthorized" }, 401);
+    const ctx = { db: env.DB, user: u };
     if (request.method === "GET") return new Response("Method Not Allowed", { status: 405, headers: { allow: "POST", ...cors() } });
     if (request.method === "DELETE") return new Response(null, { status: 204, headers: cors() });
     if (request.method !== "POST") return json({ error: "method not allowed" }, 405);
     const msg = await readJSON(request);
     if (msg === null) return json(rpcError(null, -32700, "Parse error"), 400);
     if (Array.isArray(msg)) {
-      const out = (await Promise.all(msg.map((m) => rpc(m, env)))).filter(Boolean);
+      const out = (await Promise.all(msg.map((m) => rpc(m, ctx)))).filter(Boolean);
       return out.length ? json(out) : new Response(null, { status: 202, headers: cors() });
     }
-    const out = await rpc(msg, env);
+    const out = await rpc(msg, ctx);
     return out ? json(out) : new Response(null, { status: 202, headers: cors() });
   }
 
@@ -87,17 +101,52 @@ function bearer(request) {
   return h.toLowerCase().startsWith("bearer ") ? h.slice(7).trim() : "";
 }
 
-/** Сравнение без утечки по времени. Допускается несколько токенов через запятую (смена токена без простоя). */
-function authorized(token, env) {
-  if (!token || !env.REZERV_TOKEN) return false;
-  let ok = false;
-  for (const t of String(env.REZERV_TOKEN).split(",").map((s) => s.trim()).filter((s) => s.length >= 16)) {
-    if (t.length !== token.length) continue;
-    let diff = 0;
-    for (let i = 0; i < t.length; i++) diff |= t.charCodeAt(i) ^ token.charCodeAt(i);
-    if (diff === 0) ok = true;
-  }
-  return ok;
+const MIN_KEY = 32;
+
+async function sha256(text) {
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** Сравнение без утечки по времени */
+function same(a, b) {
+  if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+const validKey = (k) => typeof k === "string" && k.length >= MIN_KEY && k.length <= 200 && /^[A-Za-z0-9_-]+$/.test(k);
+
+/** id пользователя по ключу, если ключ зарегистрирован */
+async function userFor(env, key) {
+  if (!validKey(key)) return null;
+  const id = await sha256(key);
+  const r = await env.DB.prepare("SELECT id FROM users WHERE id = ?").bind(id).first();
+  return r ? id : null;
+}
+
+/** Регистрация ключа по коду приглашения. Повторная регистрация того же ключа безвредна. */
+async function register(env, key, invite) {
+  if (!validKey(key)) return json({ error: "bad key", message: "Key must be 32+ chars of A-Z a-z 0-9 _ -" }, 400);
+  const id = await sha256(key);
+  if (await env.DB.prepare("SELECT id FROM users WHERE id = ?").bind(id).first()) return json({ ok: true, existing: true });
+  const need = String(env.REZERV_INVITE || "").trim();
+  if (!need) return json({ error: "closed", message: "Registration is closed: REZERV_INVITE is not set on the server" }, 403);
+  if (!same(String(invite || "").trim(), need)) return json({ error: "bad invite", message: "Wrong invite code" }, 403);
+  const max = Number(env.MAX_USERS || 25);
+  const n = (await env.DB.prepare("SELECT COUNT(*) n FROM users").first())?.n || 0;
+  if (n >= max) return json({ error: "full", message: `User limit reached (${max})` }, 403);
+  await env.DB.prepare("INSERT OR IGNORE INTO users (id, created) VALUES (?, ?)").bind(id, new Date().toISOString()).run();
+  return json({ ok: true, existing: false });
+}
+
+/** Удаляет все данные пользователя и его ключ */
+async function deleteUser({ db, user }) {
+  const tables = ["u_days", "u_workouts", "u_streams", "u_details", "u_snapshot", "u_notes"];
+  await db.batch([...tables.map((t) => db.prepare(`DELETE FROM ${t} WHERE user = ?`).bind(user)),
+    db.prepare("DELETE FROM users WHERE id = ?").bind(user)]);
+  return true;
 }
 
 // ---------------------------------------------------------------- Приём данных
@@ -116,52 +165,53 @@ function clean(v) {
   return v;
 }
 
-export async function ingest(db, body) {
+export async function ingest({ db, user }, body) {
   const now = new Date().toISOString();
   const st = [];
   const counts = { days: 0, workouts: 0, streams: 0, details: 0 };
 
   const upsert = (table, key, keyVal, data, extra = {}) => {
-    const cols = [key, ...Object.keys(extra), "data", "updated"];
-    const vals = [keyVal, ...Object.values(extra), JSON.stringify(clean(data)), now];
+    const cols = ["user", key, ...Object.keys(extra), "data", "updated"];
+    const vals = [user, keyVal, ...Object.values(extra), JSON.stringify(clean(data)), now];
     const sets = [...Object.keys(extra).map((c) => `${c} = excluded.${c}`),
       `data = json_patch(${table}.data, excluded.data)`, "updated = excluded.updated"];
     st.push(db.prepare(`INSERT INTO ${table} (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})
-      ON CONFLICT(${key}) DO UPDATE SET ${sets.join(", ")}`).bind(...vals));
+      ON CONFLICT(user, ${key}) DO UPDATE SET ${sets.join(", ")}`).bind(...vals));
   };
   const replace = (table, key, keyVal, data) => {
-    st.push(db.prepare(`INSERT OR REPLACE INTO ${table} (${key}, data, updated) VALUES (?, ?, ?)`)
-      .bind(keyVal, JSON.stringify(data), now));
+    st.push(db.prepare(`INSERT OR REPLACE INTO ${table} (user, ${key}, data, updated) VALUES (?, ?, ?, ?)`)
+      .bind(user, keyVal, JSON.stringify(data), now));
   };
 
   const meta = { generated: body.generated || now, timezone: body.timezone || "UTC", app: body.app || null, received: now };
-  replace("snapshot", "key", "meta", meta);
-  if (body.profile && typeof body.profile === "object") replace("snapshot", "key", "profile", body.profile);
-  if (body.status && typeof body.status === "object") replace("snapshot", "key", "status", body.status);
+  replace("u_snapshot", "key", "meta", meta);
+  if (body.profile && typeof body.profile === "object") replace("u_snapshot", "key", "profile", body.profile);
+  if (body.status && typeof body.status === "object") replace("u_snapshot", "key", "status", body.status);
 
   for (const d of arr(body.days)) {
     if (!isDay(d.date)) continue;
-    upsert("days", "date", d.date, d); counts.days++;
+    upsert("u_days", "date", d.date, d); counts.days++;
   }
   for (const w of arr(body.workouts)) {
     if (!isId(w.id) || typeof w.start !== "string") continue;
-    upsert("workouts", "id", w.id, w, { start: w.start, sport: SPORTS.includes(w.sport) ? w.sport : "other" });
+    upsert("u_workouts", "id", w.id, w, { start: w.start, sport: SPORTS.includes(w.sport) ? w.sport : "other" });
     counts.workouts++;
   }
   for (const s of arr(body.streams)) {
     if (!isId(s.id)) continue;
-    replace("streams", "id", s.id, s); counts.streams++;
+    replace("u_streams", "id", s.id, s); counts.streams++;
   }
   for (const d of arr(body.details)) {
     if (!isDay(d.date)) continue;
-    replace("details", "date", d.date, d); counts.details++;
+    replace("u_details", "date", d.date, d); counts.details++;
   }
   for (const id of arr(body.deletedWorkouts)) {
     if (!isId(id)) continue;
-    st.push(db.prepare("DELETE FROM workouts WHERE id = ?").bind(id));
-    st.push(db.prepare("DELETE FROM streams WHERE id = ?").bind(id));
+    st.push(db.prepare("DELETE FROM u_workouts WHERE user = ? AND id = ?").bind(user, id));
+    st.push(db.prepare("DELETE FROM u_streams WHERE user = ? AND id = ?").bind(user, id));
   }
   // D1 ограничивает размер одного batch; режем на части
+  st.push(db.prepare("UPDATE users SET last_seen = ? WHERE id = ?").bind(now, user));
   for (let i = 0; i < st.length; i += 50) await db.batch(st.slice(i, i + 50));
   return counts;
 }
@@ -170,13 +220,13 @@ const arr = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === "object
 
 // ---------------------------------------------------------------- Чтение
 
-async function snap(db, key) {
-  const r = await db.prepare("SELECT data, updated FROM snapshot WHERE key = ?").bind(key).first();
+async function snap({ db, user }, key) {
+  const r = await db.prepare("SELECT data, updated FROM u_snapshot WHERE user = ? AND key = ?").bind(user, key).first();
   return r ? { ...JSON.parse(r.data), _updated: r.updated } : null;
 }
 
-async function todayISO(db) {
-  const m = await snap(db, "meta");
+async function todayISO(c) {
+  const m = await snap(c, "meta");
   return localDate(new Date(), m?.timezone || "UTC");
 }
 
@@ -195,8 +245,8 @@ function addDays(day, n) {
 }
 
 /** from/to/days → [from, to] включительно */
-async function range(db, a, defDays = 30, maxDays = 400) {
-  const to = isDay(a.to) ? a.to : await todayISO(db);
+async function range(c, a, defDays = 30, maxDays = 400) {
+  const to = isDay(a.to) ? a.to : await todayISO(c);
   let from = isDay(a.from) ? a.from : addDays(to, -(clampInt(a.days, 1, maxDays, defDays) - 1));
   if (from > to) from = to;
   return [from, to];
@@ -207,28 +257,28 @@ function clampInt(v, lo, hi, def) {
   return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : def;
 }
 
-async function daysIn(db, from, to) {
-  const { results } = await db.prepare("SELECT date, data FROM days WHERE date BETWEEN ? AND ? ORDER BY date").bind(from, to).all();
+async function daysIn({ db, user }, from, to) {
+  const { results } = await db.prepare("SELECT date, data FROM u_days WHERE user = ? AND date BETWEEN ? AND ? ORDER BY date").bind(user, from, to).all();
   return results.map((r) => ({ date: r.date, ...JSON.parse(r.data) }));
 }
 
-async function workoutsIn(db, from, to, sport, limit = 200) {
+async function workoutsIn({ db, user }, from, to, sport, limit = 200) {
   // start хранится как ISO с поясом; сравнение по первым 10 символам = местная дата начала
-  let sql = "SELECT id, data FROM workouts WHERE substr(start, 1, 10) BETWEEN ? AND ?";
-  const args = [from, to];
+  let sql = "SELECT id, data FROM u_workouts WHERE user = ? AND substr(start, 1, 10) BETWEEN ? AND ?";
+  const args = [user, from, to];
   if (sport && SPORTS.includes(sport)) { sql += " AND sport = ?"; args.push(sport); }
   sql += " ORDER BY start DESC LIMIT ?"; args.push(limit);
   const { results } = await db.prepare(sql).bind(...args).all();
   return results.map((r) => JSON.parse(r.data));
 }
 
-export async function coverage(db) {
-  const q = async (sql) => (await db.prepare(sql).first()) || {};
-  const d = await q("SELECT COUNT(*) n, MIN(date) first, MAX(date) last FROM days");
-  const w = await q("SELECT COUNT(*) n, MIN(start) first, MAX(start) last FROM workouts");
-  const s = await q("SELECT COUNT(*) n FROM streams");
-  const x = await q("SELECT COUNT(*) n, MIN(date) first, MAX(date) last FROM details");
-  const meta = await snap(db, "meta");
+export async function coverage(ctx) {
+  const q = async (sql) => (await ctx.db.prepare(sql).bind(ctx.user).first()) || {};
+  const d = await q("SELECT COUNT(*) n, MIN(date) first, MAX(date) last FROM u_days WHERE user = ?");
+  const w = await q("SELECT COUNT(*) n, MIN(start) first, MAX(start) last FROM u_workouts WHERE user = ?");
+  const s = await q("SELECT COUNT(*) n FROM u_streams WHERE user = ?");
+  const x = await q("SELECT COUNT(*) n, MIN(date) first, MAX(date) last FROM u_details WHERE user = ?");
+  const meta = await snap(ctx, "meta");
   return {
     days: d, workouts: w, workoutStreams: s.n, detailedDays: x,
     lastSync: meta?.received || null, dataGenerated: meta?.generated || null, timezone: meta?.timezone || null,
@@ -327,12 +377,12 @@ const TOOLS = [
     description: "Сводка на сегодня из приложения Резерв (данные Apple Health, рассчитанные на iPhone): готовность 0–100 с разбором, совет, отклонения от нормы, резерв энергии, форма/усталость/свежесть (CTL/ATL/TSB), ACWR, монотонность, недосып, тренды HRV/пульса покоя/сна/дыхания, профиль (макс. пульс, порог, пульс покоя) и давность синхронизации. Начинайте анализ с этого инструмента.",
     inputSchema: { type: "object", properties: {} },
     annotations: ro,
-    run: async (db) => {
-      const status = await snap(db, "status");
-      const profile = await snap(db, "profile");
-      const today = await todayISO(db);
-      const rows = await daysIn(db, addDays(today, -1), today);
-      return { today, status, profile, days: rows, sync: await coverage(db) };
+    run: async (c) => {
+      const status = await snap(c, "status");
+      const profile = await snap(c, "profile");
+      const today = await todayISO(c);
+      const rows = await daysIn(c, addDays(today, -1), today);
+      return { today, status, profile, days: rows, sync: await coverage(c) };
     },
   },
   {
@@ -340,9 +390,9 @@ const TOOLS = [
     description: "Показатели по дням: пульс покоя, HRV, сон (минуты, время засыпания, оценка, фазы), дыхание, SpO2, шаги, нагрузка дня (hrTSS, TRIMP), CTL/ATL/TSB, готовность, резерв энергии (конец/максимум/заряд/расход), средний стресс. По умолчанию 30 дней, до 400.",
     inputSchema: { type: "object", properties: { ...rangeProps, fields: { type: "array", items: { type: "string" }, description: "Оставить только эти поля (например rhr, hrv, load)" } } },
     annotations: ro,
-    run: async (db, a) => {
-      const [from, to] = await range(db, a, 30);
-      let rows = await daysIn(db, from, to);
+    run: async (c, a) => {
+      const [from, to] = await range(c, a, 30);
+      let rows = await daysIn(c, from, to);
       if (Array.isArray(a.fields) && a.fields.length) {
         const keep = new Set(["date", ...a.fields]);
         rows = rows.map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => keep.has(k))));
@@ -355,12 +405,12 @@ const TOOLS = [
     description: "Сон по ночам (ночь относится к дню пробуждения): начало и конец, в кровати и во сне, засыпание, фазы (deep/core/rem/awake), эффективность, пробуждения, HRV и пульс во сне, дыхание, оценка 0–100 с разбором, заряд резерва за ночь. hypnogram=true добавляет 5-минутную гипнограмму (d глубокий, c основной, r REM, a бодрствование).",
     inputSchema: { type: "object", properties: { ...rangeProps, hypnogram: { type: "boolean" } } },
     annotations: ro,
-    run: async (db, a) => {
-      const [from, to] = await range(db, a, 14, 120);
-      const rows = await daysIn(db, from, to);
+    run: async (c, a) => {
+      const [from, to] = await range(c, a, 14, 120);
+      const rows = await daysIn(c, from, to);
       const nights = rows.map((d) => ({ date: d.date, sleepMin: d.sleepMin ?? null, sleepOnsetMin: d.sleepOnsetMin ?? null, hrv: d.hrv ?? null, rhr: d.rhr ?? null, ...(d.sleep || {}) }));
       if (a.hypnogram) {
-        const { results } = await db.prepare("SELECT date, data FROM details WHERE date BETWEEN ? AND ?").bind(from, to).all();
+        const { results } = await c.db.prepare("SELECT date, data FROM u_details WHERE user = ? AND date BETWEEN ? AND ?").bind(c.user, from, to).all();
         const h = Object.fromEntries(results.map((r) => [r.date, JSON.parse(r.data).sleep?.hypnogram5min]));
         for (const n of nights) if (h[n.date]) n.hypnogram5min = h[n.date];
       }
@@ -372,9 +422,9 @@ const TOOLS = [
     description: "Список тренировок за период (новые сверху): вид спорта, длительность, дистанция, темп/скорость, средний и макс. пульс, ккал, TRIMP, hrTSS, минуты в трёх зонах интенсивности (легко/средне/тяжело относительно порога) и в пяти зонах от макс. пульса, каденс, набор высоты, эффект, восстановление пульса за минуту, отрезки по км, оценка VO2max, аэробная эффективность и дрейф пульса. sport: run, ride, walk, swim, strength, team, other.",
     inputSchema: { type: "object", properties: { ...rangeProps, sport: { type: "string", enum: SPORTS }, limit: { type: "integer", description: "До 200, по умолчанию 50" } } },
     annotations: ro,
-    run: async (db, a) => {
-      const [from, to] = await range(db, a, 30, 400);
-      const list = await workoutsIn(db, from, to, a.sport, clampInt(a.limit, 1, 200, 50));
+    run: async (c, a) => {
+      const [from, to] = await range(c, a, 30, 400);
+      const list = await workoutsIn(c, from, to, a.sport, clampInt(a.limit, 1, 200, 50));
       return { from, to, count: list.length, workouts: list };
     },
   },
@@ -383,12 +433,12 @@ const TOOLS = [
     description: "Одна тренировка целиком по id (из rezerv_workouts). stream=true добавляет поминутные ряды: пульс, скорость (м/с), каденс.",
     inputSchema: { type: "object", properties: { id: { type: "string" }, stream: { type: "boolean" } }, required: ["id"] },
     annotations: ro,
-    run: async (db, a) => {
-      const r = await db.prepare("SELECT data FROM workouts WHERE id = ?").bind(String(a.id || "")).first();
+    run: async (c, a) => {
+      const r = await c.db.prepare("SELECT data FROM u_workouts WHERE user = ? AND id = ?").bind(c.user, String(a.id || "")).first();
       if (!r) return { error: "Тренировка не найдена" };
       const out = JSON.parse(r.data);
       if (a.stream) {
-        const s = await db.prepare("SELECT data FROM streams WHERE id = ?").bind(out.id).first();
+        const s = await c.db.prepare("SELECT data FROM u_streams WHERE user = ? AND id = ?").bind(c.user, out.id).first();
         out.perMinute = s ? JSON.parse(s.data) : null;
       }
       return out;
@@ -399,10 +449,10 @@ const TOOLS = [
     description: "Тренировочная нагрузка: ряд по дням (нагрузка hrTSS, CTL, ATL, TSB), текущие форма/усталость/свежесть и их оценка, рост формы за неделю (ramp), ACWR (острая 7 дн / хроническая 28 дн), монотонность и напряжение, нагрузка по неделям, доли видов спорта, распределение интенсивности (поляризованное/пирамидальное/пороговое) и индекс поляризации.",
     inputSchema: { type: "object", properties: { ...rangeProps } },
     annotations: ro,
-    run: async (db, a) => {
-      const [from, to] = await range(db, a, 90, 400);
-      const rows = (await daysIn(db, from, to)).map((d) => ({ date: d.date, load: d.load ?? 0, ctl: d.ctl ?? null, atl: d.atl ?? null, tsb: d.tsb ?? null }));
-      const s = await snap(db, "status");
+    run: async (c, a) => {
+      const [from, to] = await range(c, a, 90, 400);
+      const rows = (await daysIn(c, from, to)).map((d) => ({ date: d.date, load: d.load ?? 0, ctl: d.ctl ?? null, atl: d.atl ?? null, tsb: d.tsb ?? null }));
+      const s = await snap(c, "status");
       return { from, to, current: s?.load || null, intensity: s?.intensity || null, weeks: s?.weeks || null, sports: s?.sports || null, pmc: rows };
     },
   },
@@ -411,10 +461,10 @@ const TOOLS = [
     description: "Статистика метрики за период: последнее значение, средние за 7 и 30 дней, личная норма (60 дней до последней недели) и разброс, z-отклонение последней недели, минимум, максимум, наклон за неделю. Метрики: " + metricEnum.join(", ") + ".",
     inputSchema: { type: "object", properties: { metric: { type: "string", enum: metricEnum }, ...rangeProps }, required: ["metric"] },
     annotations: ro,
-    run: async (db, a) => {
-      const [from, to] = await range(db, a, 90, 400);
+    run: async (c, a) => {
+      const [from, to] = await range(c, a, 90, 400);
       if (!METRICS[a.metric]) return { error: "Неизвестная метрика", metrics: METRICS };
-      return { from, to, ...trendStats(await daysIn(db, from, to), a.metric) };
+      return { from, to, ...trendStats(await daysIn(c, from, to), a.metric) };
     },
   },
   {
@@ -428,12 +478,12 @@ const TOOLS = [
       },
     },
     annotations: ro,
-    run: async (db, a) => {
-      const t = await todayISO(db);
+    run: async (c, a) => {
+      const t = await todayISO(c);
       const bTo = isDay(a.b_to) ? a.b_to : t, bFrom = isDay(a.b_from) ? a.b_from : addDays(bTo, -13);
       const aTo = isDay(a.a_to) ? a.a_to : addDays(bFrom, -1), aFrom = isDay(a.a_from) ? a.a_from : addDays(aTo, -13);
       const names = Array.isArray(a.metrics) && a.metrics.length ? a.metrics.filter((m) => METRICS[m]) : ["rhr", "hrv", "sleepMin", "sleep.score", "load", "tsb", "readiness", "reserve.end"];
-      const A = await daysIn(db, aFrom, aTo), B = await daysIn(db, bFrom, bTo);
+      const A = await daysIn(c, aFrom, aTo), B = await daysIn(c, bFrom, bTo);
       const avg = (rows, m) => { const v = rows.map((d) => metric(d, m)).filter((x) => x != null); return { mean: round1(mean(v)), n: v.length }; };
       const out = names.map((m) => {
         const x = avg(A, m), y = avg(B, m);
@@ -451,11 +501,11 @@ const TOOLS = [
       required: ["x", "y"],
     },
     annotations: ro,
-    run: async (db, a) => {
-      const [from, to] = await range(db, a, 90, 400);
+    run: async (c, a) => {
+      const [from, to] = await range(c, a, 90, 400);
       if (!METRICS[a.x] || !METRICS[a.y]) return { error: "Неизвестная метрика", metrics: METRICS };
       const lag = clampInt(a.lag, 0, 7, 0);
-      const rows = await daysIn(db, from, addDays(to, lag));
+      const rows = await daysIn(c, from, addDays(to, lag));
       const byDate = Object.fromEntries(rows.map((d) => [d.date, d]));
       const pairs = [];
       for (const d of rows) {
@@ -478,9 +528,9 @@ const TOOLS = [
     description: "Подробности одного дня (есть за последние ~90 дней, если отправлялась история): 5-минутные ряды пульса, шагов, резерва энергии, стресса и состояние (S сон, R отдых, L/M/H стресс, A активность), итоги резерва, сон с гипнограммой.",
     inputSchema: { type: "object", properties: { date: { type: "string", description: "YYYY-MM-DD, по умолчанию сегодня" } } },
     annotations: ro,
-    run: async (db, a) => {
-      const date = isDay(a.date) ? a.date : await todayISO(db);
-      const r = await db.prepare("SELECT data FROM details WHERE date = ?").bind(date).first();
+    run: async (c, a) => {
+      const date = isDay(a.date) ? a.date : await todayISO(c);
+      const r = await c.db.prepare("SELECT data FROM u_details WHERE user = ? AND date = ?").bind(c.user, date).first();
       return r ? JSON.parse(r.data) : { date, error: "Нет подробных данных за этот день" };
     },
   },
@@ -489,8 +539,8 @@ const TOOLS = [
     description: "Показатели формы бегуна: VO2max (собственная оценка по пробежкам и Кардиофитнес Apple), прогнозы на 5 км, 10 км, полумарафон и марафон (по VDOT Дэниелса и по формуле Ригеля от лучшей пробежки), лучшая пробежка, аэробная эффективность (метров в минуту на удар) и дрейф пульса по пробежкам.",
     inputSchema: { type: "object", properties: {} },
     annotations: ro,
-    run: async (db) => {
-      const s = await snap(db, "status");
+    run: async (c) => {
+      const s = await snap(c, "status");
       return s?.performance || { error: "Нет данных. Откройте приложение Резерв и нажмите «Отправить сейчас»." };
     },
   },
@@ -499,18 +549,18 @@ const TOOLS = [
     description: "Какие данные есть в облаке: диапазоны дат по дням, тренировкам и подробным дням, время последней синхронизации с iPhone и часовой пояс.",
     inputSchema: { type: "object", properties: {} },
     annotations: ro,
-    run: async (db) => coverage(db),
+    run: async (c) => coverage(c),
   },
   {
     name: "rezerv_notes",
     description: "Заметки тренера и спортсмена, сохранённые раньше: предпочтения, цели, договорённости и наблюдения. Читайте перед персональными советами.",
     inputSchema: { type: "object", properties: { kind: { type: "string", enum: ["preference", "decision", "observation", "goal"] }, limit: { type: "integer" } } },
     annotations: ro,
-    run: async (db, a) => {
-      let sql = "SELECT id, created, date, kind, text FROM notes", args = [];
-      if (a.kind) { sql += " WHERE kind = ?"; args.push(a.kind); }
+    run: async (c, a) => {
+      let sql = "SELECT id, created, date, kind, text FROM u_notes WHERE user = ?", args = [c.user];
+      if (a.kind) { sql += " AND kind = ?"; args.push(a.kind); }
       sql += " ORDER BY id DESC LIMIT ?"; args.push(clampInt(a.limit, 1, 200, 50));
-      return { notes: (await db.prepare(sql).bind(...args).all()).results };
+      return { notes: (await c.db.prepare(sql).bind(...args).all()).results };
     },
   },
   {
@@ -522,12 +572,12 @@ const TOOLS = [
       required: ["text"],
     },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
-    run: async (db, a) => {
+    run: async (c, a) => {
       const text = String(a.text || "").trim().slice(0, 4000);
       if (!text) return { error: "Пустая заметка" };
       const kind = ["preference", "decision", "observation", "goal"].includes(a.kind) ? a.kind : "observation";
-      const r = await db.prepare("INSERT INTO notes (created, date, kind, text) VALUES (?, ?, ?, ?) RETURNING id")
-        .bind(new Date().toISOString(), isDay(a.date) ? a.date : null, kind, text).first();
+      const r = await c.db.prepare("INSERT INTO u_notes (user, created, date, kind, text) VALUES (?, ?, ?, ?, ?) RETURNING id")
+        .bind(c.user, new Date().toISOString(), isDay(a.date) ? a.date : null, kind, text).first();
       return { saved: true, id: r?.id };
     },
   },
@@ -536,8 +586,8 @@ const TOOLS = [
     description: "Удалить заметку по id.",
     inputSchema: { type: "object", properties: { id: { type: "integer" } }, required: ["id"] },
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
-    run: async (db, a) => {
-      const r = await db.prepare("DELETE FROM notes WHERE id = ?").bind(clampInt(a.id, 0, 1e12, -1)).run();
+    run: async (c, a) => {
+      const r = await c.db.prepare("DELETE FROM u_notes WHERE user = ? AND id = ?").bind(c.user, clampInt(a.id, 0, 1e12, -1)).run();
       return { deleted: (r.meta?.changes ?? 0) > 0 };
     },
   },
@@ -548,7 +598,7 @@ const INSTRUCTIONS = "Данные одного человека из прило
   "«Резерв энергии» 0–100 — собственная приближённая модель приложения, не Garmin. Начинайте с rezerv_today; " +
   "проверяйте давность синхронизации (sync.hoursSinceSync) и говорите, если данные устарели. Перед персональными советами читайте rezerv_notes.";
 
-async function rpc(msg, env) {
+async function rpc(msg, ctx) {
   if (!msg || typeof msg !== "object" || msg.jsonrpc !== "2.0" || typeof msg.method !== "string") {
     return rpcError(msg?.id ?? null, -32600, "Invalid Request");
   }
@@ -573,7 +623,7 @@ async function rpc(msg, env) {
         const tool = TOOLS.find((t) => t.name === msg.params?.name);
         if (!tool) return rpcError(id, -32602, "Unknown tool: " + msg.params?.name);
         try {
-          const data = await tool.run(env.DB, msg.params?.arguments || {});
+          const data = await tool.run(ctx, msg.params?.arguments || {});
           return rpcResult(id, { content: [{ type: "text", text: JSON.stringify(data) }] });
         } catch (e) {
           return rpcResult(id, { content: [{ type: "text", text: "Ошибка: " + (e?.message || e) }], isError: true });
@@ -593,4 +643,4 @@ async function rpc(msg, env) {
 const rpcResult = (id, result) => ({ jsonrpc: "2.0", id, result });
 const rpcError = (id, code, message) => ({ jsonrpc: "2.0", id, error: { code, message } });
 
-export const _test = { TOOLS, trendStats, pearson, addDays, localDate, authorized };
+export const _test = { TOOLS, trendStats, pearson, addDays, localDate, sha256 };

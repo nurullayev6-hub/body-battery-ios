@@ -10,3 +10,4 @@ cloud/.wrangler/
 cloud/.dev.vars
 cloud/node_modules/
 cloud/wrangler.local.toml
+Rezerv/Resources/CloudConfig.json

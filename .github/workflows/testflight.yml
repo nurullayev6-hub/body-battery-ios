@@ -38,6 +38,18 @@ jobs:
           [ -n "$X" ] || X=$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -1)
           sudo xcode-select -s "$X"
           xcodebuild -version
+      - name: Rezerv Cloud settings
+        if: steps.check.outputs.ok == 'true'
+        # адрес сервера и код приглашения встраиваются только в сборки TestFlight (они не публичные)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          REZERV_INVITE: ${{ secrets.REZERV_INVITE }}
+          REZERV_CLOUD_URL: ${{ secrets.REZERV_CLOUD_URL }}
+        run: |
+          source ci/cloud-config.sh
+          [ -n "$REZERV_INVITE_EFFECTIVE" ] && echo "::add-mask::$REZERV_INVITE_EFFECTIVE"
+          ci/cloud-config.sh write
       - name: Generate project
         if: steps.check.outputs.ok == 'true'
         run: |

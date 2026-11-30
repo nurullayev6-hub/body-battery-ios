@@ -1,9 +1,10 @@
 import Foundation
 import Security
 
-/// «Резерв Облако»: отправка данных Здоровья и рассчитанных метрик на собственный сервер пользователя
-/// (Cloudflare Worker из папки cloud/), откуда их читает Claude через MCP-коннектор.
-/// Ключ создаётся на телефоне, хранится в Связке ключей и уходит только на адрес, который ввёл пользователь.
+/// «Резерв Облако»: отправка данных Здоровья и рассчитанных метрик на сервер (Cloudflare Worker из папки cloud/),
+/// откуда их читает Claude через MCP-коннектор. Сервер общий для нескольких людей: у каждого свой ключ,
+/// созданный на его телефоне; данные на сервере разделены по ключу. Ключ хранится в Связке ключей.
+/// Сборки TestFlight получают адрес сервера и код приглашения в CloudConfig.json (см. ci/cloud-config.sh).
 enum CloudSync {
     static let schema = "rezerv-sync-1"
     private static let urlKey = "cloudURL"
@@ -13,14 +14,28 @@ enum CloudSync {
     private static let statusKey = "cloudStatus"
     private static let streamsKey = "cloudStreamsSent"
     private static let tokenAccount = "rezerv-cloud-token"
+    private static let inviteKey = "cloudInvite"
+    private static let registeredKey = "cloudRegistered"
     static let minInterval: TimeInterval = 15 * 60
     static let fullInterval: TimeInterval = 12 * 3600
     static let recentDays = 10
 
     // MARK: Настройки
 
+    /// Адрес и код из сборки (TestFlight)
+    static let bundled: (url: String, invite: String)? = {
+        guard let u = Bundle.main.url(forResource: "CloudConfig", withExtension: "json"),
+              let d = try? Data(contentsOf: u),
+              let j = (try? JSONSerialization.jsonObject(with: d)) as? [String: String],
+              let url = j["url"], url.hasPrefix("https://"), let inv = j["invite"], !inv.isEmpty else { return nil }
+        return (url, inv)
+    }()
+
     static var serverURL: String {
-        get { UserDefaults.standard.string(forKey: urlKey) ?? "" }
+        get {
+            let s = UserDefaults.standard.string(forKey: urlKey) ?? ""
+            return s.isEmpty ? (bundled?.url ?? "") : s
+        }
         set {
             var s = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
             while s.hasSuffix("/") { s.removeLast() }
@@ -32,13 +47,24 @@ enum CloudSync {
         get { UserDefaults.standard.object(forKey: autoKey) as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: autoKey) }
     }
+    static var invite: String {
+        get {
+            let s = UserDefaults.standard.string(forKey: inviteKey) ?? ""
+            return s.isEmpty ? (bundled?.invite ?? "") : s
+        }
+        set { UserDefaults.standard.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: inviteKey) }
+    }
+    static var isRegistered: Bool {
+        get { UserDefaults.standard.bool(forKey: registeredKey) }
+        set { UserDefaults.standard.set(newValue, forKey: registeredKey) }
+    }
     static var lastSync: Date? { UserDefaults.standard.object(forKey: lastKey) as? Date }
     static var status: String { UserDefaults.standard.string(forKey: statusKey) ?? "" }
     static var isConfigured: Bool { serverURL.lowercased().hasPrefix("https://") && token != nil }
 
     /// Адрес, который добавляется в Claude как коннектор
     static var connectorURL: String? {
-        guard isConfigured, let token else { return nil }
+        guard isConfigured, isRegistered, let token else { return nil }
         return serverURL + "/mcp/" + token
     }
 
@@ -76,6 +102,7 @@ enum CloudSync {
         SecItemAdd(add as CFDictionary, nil)
         UserDefaults.standard.removeObject(forKey: lastFullKey)
         UserDefaults.standard.removeObject(forKey: streamsKey)
+        isRegistered = false
         return t
     }
 
@@ -87,7 +114,10 @@ enum CloudSync {
             switch self {
             case .notConfigured: return tr("Не указан адрес сервера", "Server address is missing")
             case .badURL: return tr("Адрес должен начинаться с https://", "The address must start with https://")
-            case .http(401, _): return tr("Сервер не принял ключ. Проверьте секрет REZERV_TOKEN на GitHub и перезапустите деплой", "The server rejected the key. Check the REZERV_TOKEN secret on GitHub and re-run the deploy")
+            case .http(401, _): return tr("Ключ не зарегистрирован на сервере. Нажмите «Подключить»", "The key is not registered on the server. Tap Connect")
+            case .http(403, let m) where m.contains("invite"): return tr("Неверный код приглашения", "Wrong invite code")
+            case .http(403, let m) where m.contains("limit"): return tr("На сервере больше нет мест для новых людей", "The server has no room for new users")
+            case .http(403, let m) where m.contains("closed"): return tr("Регистрация на сервере закрыта: владелец не задал код приглашения", "Registration is closed: the owner has not set an invite code")
             case .http(let c, let m): return tr("Сервер ответил \(c): \(m)", "Server replied \(c): \(m)")
             }
         }
@@ -115,12 +145,35 @@ enum CloudSync {
     /// Проверка связи и ключа
     static func ping() async throws { _ = try await send("/v1/ping") }
 
+    /// Регистрирует ключ этого телефона на сервере (повторно — безвредно)
+    static func register() async throws {
+        ensureToken()
+        _ = try await send("/v1/register", body: ["invite": invite])
+        isRegistered = true
+    }
+
+    /// Подключение одной кнопкой: ключ, регистрация, первая отправка
+    @MainActor
+    static func connect(_ m: AppModel) async throws {
+        try await register()
+        try await ping()
+        await sync(m, force: true)
+    }
+
+    /// Удаляет все свои данные с сервера и создаёт новый ключ (старый адрес коннектора перестаёт работать)
+    static func deleteRemote() async throws {
+        _ = try await send("/v1/delete", body: [:])
+        regenerateToken()
+        UserDefaults.standard.removeObject(forKey: lastKey)
+        UserDefaults.standard.removeObject(forKey: statusKey)
+    }
+
     // MARK: Синхронизация
 
     /// Отправляет сводку, дни, тренировки и подробности. Раз в 12 часов — вся история (90/180 дней), иначе последние дни.
     @MainActor
     static func sync(_ m: AppModel, force: Bool = false) async {
-        guard isConfigured, force || auto else { return }
+        guard isConfigured, isRegistered, force || auto else { return }
         if !force, let last = lastSync, Date().timeIntervalSince(last) < minInterval { return }
         let lastFull = UserDefaults.standard.object(forKey: lastFullKey) as? Date
         let full = force || lastFull == nil || Date().timeIntervalSince(lastFull!) > fullInterval
@@ -140,6 +193,7 @@ enum CloudSync {
             if full { UserDefaults.standard.set(Date(), forKey: lastFullKey) }
             setStatus(tr("Отправлено: дней \(p.days.count), тренировок \(p.workouts.count)", "Sent: \(p.days.count) days, \(p.workouts.count) workouts"), ok: true)
         } catch {
+            if let e = error as? SyncError, case .http(401, _) = e { isRegistered = false }
             setStatus(tr("Ошибка: ", "Error: ") + error.localizedDescription, ok: false)
         }
         m.objectWillChange.send()
@@ -148,7 +202,7 @@ enum CloudSync {
     /// Подробная история: 5-минутные ряды, сон с гипнограммой и итоги резерва по дням за `weeks` недель.
     @MainActor
     static func backfill(_ m: AppModel, weeks: Int = 13, progress: @escaping (String) -> Void) async {
-        guard isConfigured else { progress(tr("Сначала укажите адрес сервера", "Enter the server address first")); return }
+        guard isConfigured, isRegistered else { progress(tr("Сначала нажмите «Подключить»", "Tap Connect first")); return }
         let hs = HealthService.shared
         let cache = WorkoutCache()
         let today0 = Calendar.current.startOfDay(for: Date())

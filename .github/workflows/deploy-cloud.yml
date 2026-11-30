@@ -2,7 +2,9 @@ name: Rezerv Cloud
 
 # Тестирует и разворачивает «Резерв Облако» (Cloudflare Worker + D1, бесплатный тариф):
 # приём данных из приложения и MCP-сервер для Claude.
-# Нужны три секрета репозитория: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, REZERV_TOKEN.
+# Один сервер на всех: у каждого человека свой ключ из приложения, данные разделены.
+# Нужны два секрета репозитория: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID.
+# Необязательно: REZERV_INVITE (свой код приглашения), REZERV_MAX_USERS (по умолчанию 25).
 on:
   workflow_dispatch:
   push:
@@ -39,7 +41,8 @@ jobs:
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-      REZERV_TOKEN: ${{ secrets.REZERV_TOKEN }}
+      REZERV_INVITE: ${{ secrets.REZERV_INVITE }}
+      REZERV_MAX_USERS: ${{ secrets.REZERV_MAX_USERS }}
     steps:
       - uses: actions/checkout@v4
 
@@ -49,13 +52,9 @@ jobs:
           missing=""
           [ -n "$CLOUDFLARE_API_TOKEN" ] || missing="$missing CLOUDFLARE_API_TOKEN"
           [ -n "$CLOUDFLARE_ACCOUNT_ID" ] || missing="$missing CLOUDFLARE_ACCOUNT_ID"
-          [ -n "$REZERV_TOKEN" ] || missing="$missing REZERV_TOKEN"
           if [ -n "$missing" ]; then
             echo "::notice::Пропускаю деплой: нет секретов$missing. Инструкция: docs/cloud-sync.md"
             echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0
-          fi
-          if [ "${#REZERV_TOKEN}" -lt 16 ]; then
-            echo "::error::REZERV_TOKEN короче 16 символов. Скопируйте ключ из приложения Резерв (Настройки → Резерв Облако)."; exit 1
           fi
           echo "skip=false" >> "$GITHUB_OUTPUT"
 
@@ -87,16 +86,18 @@ jobs:
         run: |
           set -o pipefail
           wrangler deploy 2>&1 | tee deploy.log
-          printf '%s' "$REZERV_TOKEN" | wrangler secret put REZERV_TOKEN
+          source ../ci/cloud-config.sh
+          echo "::add-mask::$REZERV_INVITE_EFFECTIVE"
+          printf '%s' "$REZERV_INVITE_EFFECTIVE" | wrangler secret put REZERV_INVITE
+          if [ -n "$REZERV_MAX_USERS" ]; then printf '%s' "$REZERV_MAX_USERS" | wrangler secret put MAX_USERS; fi
           url=$(grep -oE 'https://[a-zA-Z0-9.-]+\.workers\.dev' deploy.log | head -1)
           {
             echo "## Резерв Облако развёрнуто"
             echo
-            echo "Адрес сервера (вставьте в приложение Резерв → Настройки → Резерв Облако):"
+            echo "Адрес сервера: \`$url\`"
             echo
-            echo "\`$url\`"
-            echo
-            echo "Адрес коннектора для Claude приложение покажет само: адрес сервера + /mcp/ + ключ."
+            echo "Сборки TestFlight получают адрес и код приглашения автоматически: в приложении достаточно нажать «Подключить»."
+            echo "Для ручного ввода код приглашения — секрет REZERV_INVITE или (если его нет) значение, выведенное из Account ID; в лог он не пишется."
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Hint on failure
