@@ -1,0 +1,11 @@
+# Конфигурация Cloudflare Worker «rezerv-cloud».
+# database_id подставляет workflow .github/workflows/deploy-cloud.yml при деплое.
+name = "rezerv-cloud"
+main = "worker.js"
+compatibility_date = "2025-06-01"
+workers_dev = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "rezerv"
+database_id = "__D1_ID__"

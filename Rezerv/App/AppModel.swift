@@ -123,6 +123,7 @@ final class AppModel: ObservableObject {
             }
             historyLoading = false
             await GitHubSync.sync(self)
+            await CloudSync.sync(self)
         } catch {
             if raw == nil { state = .failed(error.localizedDescription) }
         }
