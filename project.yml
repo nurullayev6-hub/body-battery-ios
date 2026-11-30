@@ -25,7 +25,7 @@ targets:
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: Резерв
-        INFOPLIST_KEY_NSHealthShareUsageDescription: "Резерв читает сон, пульс, HRV, шаги и тренировки, чтобы рассчитать запас энергии. Данные не покидают телефон."
+        INFOPLIST_KEY_NSHealthShareUsageDescription: "Резерв читает сон, пульс, HRV, шаги и тренировки, чтобы рассчитать готовность, нагрузку и запас энергии. Данные не покидают телефон."
         INFOPLIST_KEY_NSHealthUpdateUsageDescription: "Резерв ничего не записывает в Здоровье."
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
@@ -34,6 +34,7 @@ targets:
       path: Rezerv/Resources/Info.plist
       properties:
         CFBundleDevelopmentRegion: ru
+        CFBundleLocalizations: [ru, en]
         UIBackgroundModes: [fetch, processing]
         BGTaskSchedulerPermittedIdentifiers: [app.rezerv.refresh]
         UIRequiredDeviceCapabilities: [healthkit]

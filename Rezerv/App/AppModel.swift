@@ -5,7 +5,7 @@ import UserNotifications
 enum ThemeChoice: String, CaseIterable, Identifiable {
     case system, light, dark
     var id: String { rawValue }
-    var title: String { self == .system ? "Как в системе" : self == .light ? "Светлая" : "Тёмная" }
+    var title: String { self == .system ? tr("Как в системе", "System") : self == .light ? tr("Светлая", "Light") : tr("Тёмная", "Dark") }
     var scheme: ColorScheme? { self == .system ? nil : self == .light ? .light : .dark }
 }
 
@@ -32,6 +32,20 @@ final class AppModel: ObservableObject {
     @Published var selectedDay = 7
     @Published var lastSync: Date?
     @Published var endMinute = 0
+    @Published var history: TrainingHistory?
+    @Published var report: TrainingReport?
+    @Published var historyLoading = false
+
+    @Published var language: AppLanguage = Lang.choice {
+        didSet {
+            UserDefaults.standard.set(language.rawValue, forKey: Lang.key)
+            Lang.isEnglish = Lang.resolve()
+            recompute()
+        }
+    }
+    @Published var overrideLTHR = UserDefaults.standard.double(forKey: "overrideLTHR") {
+        didSet { UserDefaults.standard.set(overrideLTHR, forKey: "overrideLTHR") }
+    }
 
     @Published var theme: ThemeChoice = ThemeChoice(rawValue: UserDefaults.standard.string(forKey: "theme") ?? "") ?? .light {
         didSet { UserDefaults.standard.set(theme.rawValue, forKey: "theme") }
@@ -50,6 +64,7 @@ final class AppModel: ObservableObject {
     }
 
     private let cache = WorkoutCache()
+    private let loadCache = LoadCache()
     private var refreshing = false
 
     init() {
@@ -57,7 +72,7 @@ final class AppModel: ObservableObject {
     }
 
     func connect() async {
-        guard HealthService.isAvailable else { state = .failed("Apple Health недоступно на этом устройстве"); return }
+        guard HealthService.isAvailable else { state = .failed(tr("Apple Health недоступно на этом устройстве", "Apple Health is not available on this device")); return }
         do {
             try await HealthService.shared.requestAuthorization()
             if !authorized {
@@ -75,6 +90,7 @@ final class AppModel: ObservableObject {
         var p = autoProfile
         if overrideMaxHR > 0 { p.maxHR = overrideMaxHR }
         if overrideRestingHR > 0 { p.restingHR = overrideRestingHR }
+        if overrideLTHR > 0 { p.lthr = overrideLTHR }
         profile = p
         recompute()
     }
@@ -91,6 +107,7 @@ final class AppModel: ObservableObject {
             var p = autoProfile
             if overrideMaxHR > 0 { p.maxHR = overrideMaxHR }
             if overrideRestingHR > 0 { p.restingHR = overrideRestingHR }
+            if overrideLTHR > 0 { p.lthr = overrideLTHR }
             profile = p
             let r = try await hs.loadWeek(now: now, cache: cache)
             raw = r
@@ -99,6 +116,12 @@ final class AppModel: ObservableObject {
             lastSync = now
             state = .ready
             if background { notifyIfLow() }
+            historyLoading = history == nil
+            if let h = try? await hs.loadHistory(now: now, cache: loadCache) {
+                history = h
+                recomputeTraining()
+            }
+            historyLoading = false
             await GitHubSync.sync(self)
         } catch {
             if raw == nil { state = .failed(error.localizedDescription) }
@@ -118,6 +141,12 @@ final class AppModel: ObservableObject {
             return RunVO2(workout: w, analysis: a, estimate: VO2Engine.estimate(w.stream, profile: profile))
         }.sorted { $0.workout.start > $1.workout.start }
         if let l = res.series.last?.level { UserDefaults.standard.set(l, forKey: "lastLevel") }
+        recomputeTraining()
+    }
+
+    func recomputeTraining() {
+        guard let history else { return }
+        report = TrainingEngine.compute(history, runs: raw?.allWorkouts ?? [], profile: profile, vo2: currentVO2)
     }
 
     // MARK: Удобные выборки
@@ -151,8 +180,8 @@ final class AppModel: ObservableObject {
         guard UserDefaults.standard.double(forKey: key) != today else { return }
         UserDefaults.standard.set(today, forKey: key)
         let c = UNMutableNotificationContent()
-        c.title = "Резерв \(Int(l))"
-        c.body = "Запас энергии низкий. Хорошее время для отдыха."
+        c.title = tr("Резерв \(Int(l))", "Reserve \(Int(l))")
+        c.body = tr("Запас энергии низкий. Хорошее время для отдыха.", "Energy reserve is low. A good time to rest.")
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "low", content: c, trigger: nil))
     }
 }

@@ -49,9 +49,9 @@ enum GitHubSync {
         case notConfigured, http(Int, String), publicRepo
         var errorDescription: String? {
             switch self {
-            case .notConfigured: return "Не указан репозиторий или токен"
-            case .publicRepo: return "Репозиторий открытый. Для данных о здоровье нужен закрытый (Private) репозиторий"
-            case .http(let c, let m): return "GitHub ответил \(c): \(m)"
+            case .notConfigured: return tr("Не указан репозиторий или токен", "Repository or token is missing")
+            case .publicRepo: return tr("Репозиторий открытый. Для данных о здоровье нужен закрытый (Private) репозиторий", "The repository is public. Health data needs a private repository")
+            case .http(let c, let m): return tr("GitHub ответил \(c): \(m)", "GitHub replied \(c): \(m)")
             }
         }
     }
@@ -108,9 +108,9 @@ enum GitHubSync {
             try await put(path: "rezerv/latest.json", data: all, message: "Резерв: данные за 7 дней")
             try await put(path: "rezerv/days/\(y).json", data: yesterday, message: "Резерв: \(y)")
             try await put(path: "rezerv/days/\(t).json", data: today, message: "Резерв: \(t)")
-            setStatus("Отправлено", ok: true)
+            setStatus(tr("Отправлено", "Sent"), ok: true)
         } catch {
-            setStatus("Ошибка: \(error.localizedDescription)", ok: false)
+            setStatus(tr("Ошибка: ", "Error: ") + error.localizedDescription, ok: false)
         }
         m.objectWillChange.send()
     }
@@ -123,7 +123,7 @@ enum GitHubSync {
     /// Разовая выгрузка истории: по одному файлу на день за последние `weeks` недель.
     @MainActor
     static func backfill(_ m: AppModel, weeks: Int = 13, progress: @escaping (String) -> Void) async {
-        guard isConfigured else { progress("Сначала укажите репозиторий и токен"); return }
+        guard isConfigured else { progress(tr("Сначала укажите репозиторий и токен", "Enter the repository and token first")); return }
         let hs = HealthService.shared
         let cache = WorkoutCache()
         let today0 = Calendar.current.startOfDay(for: Date())
@@ -131,7 +131,7 @@ enum GitHubSync {
         do {
             try await check()
             for w in 1...weeks {
-                progress("Неделя \(w) из \(weeks)…")
+                progress(tr("Неделя \(w) из \(weeks)…", "Week \(w) of \(weeks)…"))
                 // окно заканчивается за секунду до полуночи: дни 1…7 — полные прошедшие сутки
                 let end = Calendar.current.date(byAdding: .day, value: -7 * (w - 1), to: today0)!.addingTimeInterval(-1)
                 let raw = try await hs.loadWeek(now: end, cache: cache)
@@ -143,11 +143,11 @@ enum GitHubSync {
                     sent += 1
                 }
             }
-            progress("Готово: отправлено дней \(sent)")
-            setStatus("История отправлена (\(sent) дн.)", ok: true)
+            progress(tr("Готово: отправлено дней \(sent)", "Done: \(sent) days sent"))
+            setStatus(tr("История отправлена (\(sent) дн.)", "History sent (\(sent) days)"), ok: true)
         } catch {
-            progress("Ошибка: \(error.localizedDescription)")
-            setStatus("Ошибка истории: \(error.localizedDescription)", ok: false)
+            progress(tr("Ошибка: ", "Error: ") + error.localizedDescription)
+            setStatus(tr("Ошибка истории: ", "History error: ") + error.localizedDescription, ok: false)
         }
         m.objectWillChange.send()
     }

@@ -45,19 +45,21 @@ enum Palette {
 }
 
 func levelWord(_ v: Double) -> String {
-    v >= 76 ? "Высокий запас" : v >= 51 ? "Хороший запас" : v >= 26 ? "Умеренный запас" : "Низкий запас"
+    v >= 76 ? tr("Высокий запас", "High reserve") : v >= 51 ? tr("Хороший запас", "Good reserve")
+        : v >= 26 ? tr("Умеренный запас", "Moderate reserve") : tr("Низкий запас", "Low reserve")
 }
 
 enum Fmt {
-    static let ru = Locale(identifier: "ru_RU")
+    static var loc: Locale { Locale(identifier: Lang.isEnglish ? "en_US" : "ru_RU") }
 
-    static func time(_ d: Date) -> String { d.formatted(.dateTime.hour().minute().locale(ru)) }
-    static func dayShort(_ d: Date) -> String { d.formatted(.dateTime.weekday(.abbreviated).locale(ru)) }
-    static func dayLong(_ d: Date) -> String { d.formatted(.dateTime.weekday(.wide).day().month(.wide).locale(ru)) }
-    static func dayNum(_ d: Date) -> String { d.formatted(.dateTime.day().locale(ru)) }
+    static func time(_ d: Date) -> String { d.formatted(.dateTime.hour().minute().locale(loc)) }
+    static func dayShort(_ d: Date) -> String { d.formatted(.dateTime.weekday(.abbreviated).locale(loc)) }
+    static func dayLong(_ d: Date) -> String { d.formatted(.dateTime.weekday(.wide).day().month(.wide).locale(loc)) }
+    static func dayNum(_ d: Date) -> String { d.formatted(.dateTime.day().locale(loc)) }
+    static func date(_ d: Date) -> String { d.formatted(.dateTime.day().month().locale(loc)) }
 
     static func hm(_ minutes: Int) -> String {
-        minutes >= 60 ? "\(minutes / 60) ч \(minutes % 60) мин" : "\(minutes) мин"
+        minutes >= 60 ? tr("\(minutes / 60) ч \(minutes % 60) мин", "\(minutes / 60) h \(minutes % 60) min") : tr("\(minutes) мин", "\(minutes) min")
     }
     static func pace(_ secPerKm: Double) -> String {
         let s = Int(secPerKm.rounded())
@@ -67,7 +69,9 @@ enum Fmt {
         let s = Int((minutes * 60).rounded())
         return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s % 3600 / 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
     }
-    static func one(_ v: Double) -> String { String(format: "%.1f", v).replacingOccurrences(of: ".", with: ",") }
+    static func one(_ v: Double) -> String { dec(String(format: "%.1f", v)) }
+    static func two(_ v: Double) -> String { dec(String(format: "%.2f", v)) }
+    static func dec(_ s: String) -> String { Lang.isEnglish ? s : s.replacingOccurrences(of: ".", with: ",") }
     static func signed(_ v: Double) -> String { (v >= 0 ? "+" : "−") + String(Int(abs(v).rounded())) }
 }
 
@@ -149,7 +153,7 @@ struct DayStrip: View {
                     model.selectedDay = k
                 } label: {
                     VStack(spacing: 2) {
-                        Text(k == 7 ? "Сег." : Fmt.dayShort(d)).font(.caption2)
+                        Text(k == 7 ? tr("Сег.", "Today") : Fmt.dayShort(d)).font(.caption2)
                         Text(Fmt.dayNum(d)).font(.subheadline.weight(.semibold))
                     }
                     .frame(maxWidth: .infinity)

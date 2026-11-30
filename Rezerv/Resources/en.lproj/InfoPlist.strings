@@ -1,0 +1,3 @@
+"CFBundleDisplayName" = "Rezerv";
+"NSHealthShareUsageDescription" = "Rezerv reads sleep, heart rate, HRV, steps and workouts to calculate readiness, training load and energy reserve. Data never leaves the phone.";
+"NSHealthUpdateUsageDescription" = "Rezerv does not write anything to Health.";

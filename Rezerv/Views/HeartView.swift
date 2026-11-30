@@ -5,7 +5,6 @@ struct HeartView: View {
     @EnvironmentObject var model: AppModel
 
     var body: some View {
-        NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
                     DayStrip()
@@ -22,10 +21,9 @@ struct HeartView: View {
                 .padding(.bottom, 24)
             }
             .background(Color(.systemGroupedBackground))
-            .navigationTitle("Пульс")
+            .navigationTitle(tr("Пульс", "Heart"))
             .toolbar { SettingsButton() }
             .refreshable { await model.refresh() }
-        }
     }
 
     private func overview(_ pts: [EnergyPoint]) -> some View {
@@ -33,16 +31,16 @@ struct HeartView: View {
         let rhr = model.raw?.restingHR[model.selectedDay] ?? nil
         return Card {
             HStack {
-                Stat(label: "Покоя", value: rhr.map { "\(Int($0.rounded()))" } ?? "—", unit: "уд/мин", color: Palette.heart)
-                Stat(label: "Средний", value: hrs.isEmpty ? "—" : "\(Int(mean(hrs).rounded()))", unit: "уд/мин")
-                Stat(label: "Мин", value: hrs.min().map { "\(Int($0))" } ?? "—")
-                Stat(label: "Макс", value: hrs.max().map { "\(Int($0))" } ?? "—")
+                Stat(label: tr("Покоя", "Resting"), value: rhr.map { "\(Int($0.rounded()))" } ?? "—", unit: tr("уд/мин", "bpm"), color: Palette.heart)
+                Stat(label: tr("Средний", "Average"), value: hrs.isEmpty ? "—" : "\(Int(mean(hrs).rounded()))", unit: tr("уд/мин", "bpm"))
+                Stat(label: tr("Мин", "Min"), value: hrs.min().map { "\(Int($0))" } ?? "—")
+                Stat(label: tr("Макс", "Max"), value: hrs.max().map { "\(Int($0))" } ?? "—")
             }
         }
     }
 
     private func dayChart(_ pts: [EnergyPoint]) -> some View {
-        Card(title: "Пульс за сутки", subtitle: "Цвет точки показывает состояние") {
+        Card(title: tr("Пульс за сутки", "Heart rate today"), subtitle: tr("Цвет точки показывает состояние", "Dot color shows the state")) {
             Chart {
                 ForEach(pts, id: \.m) { p in
                     PointMark(x: .value("Время", model.date(p.m)), y: .value("Пульс", p.hr ?? 0))
@@ -65,7 +63,7 @@ struct HeartView: View {
             let h = pts.filter { $0.kind == k }.compactMap(\.hr)
             return h.isEmpty ? nil : (k, mean(h), h.count * 5)
         }
-        return Card(title: "Пульс по состояниям") {
+        return Card(title: tr("Пульс по состояниям", "Heart rate by state")) {
             Chart {
                 ForEach(rows, id: \.0) { r in
                     BarMark(x: .value("Пульс", r.1), y: .value("Состояние", r.0.title))
@@ -84,7 +82,7 @@ struct HeartView: View {
     private func zones(_ pts: [EnergyPoint]) -> some View {
         var mins = [0, 0, 0, 0, 0]
         for p in pts { if let h = p.hr { let z = zoneIndex(h, maxHR: model.profile.maxHR); if z >= 0 { mins[z] += 5 } } }
-        return Card(title: "Время в пульсовых зонах", subtitle: "Макс. пульс \(Int(model.profile.maxHR)) уд/мин") {
+        return Card(title: tr("Время в пульсовых зонах", "Time in HR zones"), subtitle: tr("Макс. пульс \(Int(model.profile.maxHR)) уд/мин", "Max HR \(Int(model.profile.maxHR)) bpm")) {
             ForEach(0..<5, id: \.self) { i in
                 HStack {
                     RoundedRectangle(cornerRadius: 3).fill(Palette.zones[i]).frame(width: 14, height: 14)
@@ -99,12 +97,13 @@ struct HeartView: View {
 
     private func trends() -> some View {
         let rhr: [(Int, Double)] = (1...7).compactMap { k in (model.raw?.restingHR[k] ?? nil).map { (k, $0) } }
+        let rhrName = tr("Пульс покоя", "Resting HR")
         let hrv: [(Int, Double)] = (1...7).compactMap { k in model.night(endingOn: k)?.hrvAvg.map { (k, $0) } }
-        return Card(title: "Неделя: пульс покоя и HRV", subtitle: "HRV — среднее за ночь") {
+        return Card(title: tr("Неделя: пульс покоя и HRV", "Week: resting HR and HRV"), subtitle: tr("HRV — среднее за ночь", "HRV is the overnight average")) {
             Chart {
                 ForEach(rhr, id: \.0) { r in
-                    LineMark(x: .value("День", Fmt.dayShort(model.dayDate(r.0))), y: .value("Значение", r.1), series: .value("Ряд", "Пульс покоя"))
-                        .foregroundStyle(by: .value("Ряд", "Пульс покоя"))
+                    LineMark(x: .value("День", Fmt.dayShort(model.dayDate(r.0))), y: .value("Значение", r.1), series: .value("Ряд", rhrName))
+                        .foregroundStyle(by: .value("Ряд", rhrName))
                         .symbol(.circle)
                 }
                 ForEach(hrv, id: \.0) { r in
@@ -113,7 +112,7 @@ struct HeartView: View {
                         .symbol(.square)
                 }
             }
-            .chartForegroundStyleScale(["Пульс покоя": Palette.heart, "HRV": Palette.sleep])
+            .chartForegroundStyleScale([rhrName: Palette.heart, "HRV": Palette.sleep])
             .frame(height: 170)
         }
     }

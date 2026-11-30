@@ -101,6 +101,7 @@ final class HealthService {
         if let dob = try? store.dateOfBirthComponents(), let d = cal.date(from: dob) {
             P.age = cal.dateComponents([.year], from: d, to: now).year ?? P.age
         }
+        if let sex = try? store.biologicalSex().biologicalSex { P.female = sex == .female }
         let tanaka = (208 - 0.7 * Double(P.age)).rounded()
         P.maxHR = tanaka
         if let w = try? await quantitySamples(bodyMass, now.addingTimeInterval(-365 * 86400), now).last {
@@ -193,6 +194,110 @@ final class HealthService {
                        workouts: week, allWorkouts: all, vo2Apple: vo2Vals)
     }
 
+    // MARK: История для аналитики нагрузки
+
+    /// 180 дней тренировок (поминутный пульс) и 90 дней дневных показателей.
+    func loadHistory(now: Date, cache: LoadCache) async throws -> TrainingHistory {
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: now)
+        let wStart = cal.date(byAdding: .day, value: -(TrainingHistory.workoutDays - 1), to: today)!
+        let dStart = cal.date(byAdding: .day, value: -(TrainingHistory.healthDays - 1), to: today)!
+        let n = TrainingHistory.healthDays
+        func dayIndex(_ d: Date) -> Int { cal.dateComponents([.day], from: dStart, to: cal.startOfDay(for: d)).day ?? -1 }
+
+        async let rhrStats = statistics(restingHR, dStart, now, every: DateComponents(day: 1), options: .discreteAverage)
+        async let respStats = statistics(respiratory, dStart, now, every: DateComponents(day: 1), options: .discreteAverage)
+        async let hrvS = quantitySamples(hrv, dStart.addingTimeInterval(-6 * 3600), now)
+        async let sleepS = categorySamples(sleep, dStart.addingTimeInterval(-6 * 3600), now)
+        async let woS = workouts(wStart, now)
+
+        var days = (0..<n).map { DailyHealth(date: cal.date(byAdding: .day, value: $0, to: dStart)!) }
+        for s in try await rhrStats {
+            let k = dayIndex(s.startDate)
+            if k >= 0 && k < n { days[k].rhr = s.averageQuantity()?.doubleValue(for: bpm) }
+        }
+        for s in try await respStats {
+            let k = dayIndex(s.startDate)
+            if k >= 0 && k < n { days[k].resp = s.averageQuantity()?.doubleValue(for: bpm) }
+        }
+
+        // Сон: сегменты сна относим к дню пробуждения (всё, что кончилось после 21:00, — к следующему дню)
+        let asleepValues = Set([HKCategoryValueSleepAnalysis.asleepDeep, .asleepCore, .asleepREM, .asleepUnspecified].map(\.rawValue))
+        let stagedValues = Set([HKCategoryValueSleepAnalysis.asleepDeep, .asleepCore, .asleepREM].map(\.rawValue))
+        var byDay: [Int: [HKCategorySample]] = [:]
+        for x in try await sleepS where asleepValues.contains(x.value) {
+            let k = dayIndex(x.endDate.addingTimeInterval(3 * 3600))
+            if k >= 0 && k < n { byDay[k, default: []].append(x) }
+        }
+        var nightSpan: [Int: (Date, Date)] = [:]
+        for (k, list) in byDay {
+            let staged = list.contains { stagedValues.contains($0.value) }
+            let use = list.filter { !staged || $0.value != HKCategoryValueSleepAnalysis.asleepUnspecified.rawValue }
+                .map { ($0.startDate, $0.endDate) }.sorted { $0.0 < $1.0 }
+            // объединяем перекрытия, затем сессии с разрывом ≤ 90 минут
+            var sessions: [(s: Date, e: Date, asleep: Double)] = []
+            for (a, b) in use {
+                if var l = sessions.last, a.timeIntervalSince(l.e) <= 90 * 60 {
+                    let add = max(0, b.timeIntervalSince(max(a, l.e)))
+                    l.asleep += add / 60; l.e = max(l.e, b)
+                    sessions[sessions.count - 1] = l
+                } else {
+                    sessions.append((a, b, b.timeIntervalSince(a) / 60))
+                }
+            }
+            guard let main = sessions.max(by: { $0.asleep < $1.asleep }), main.asleep >= 60 else { continue }
+            days[k].sleepMin = main.asleep.rounded()
+            let ref = cal.date(byAdding: .hour, value: -6, to: days[k].date)!  // 18:00 накануне
+            days[k].sleepOnset = main.s.timeIntervalSince(ref) / 60
+            nightSpan[k] = (main.s, main.e)
+        }
+
+        // HRV: среднее за ночь, если были замеры во сне, иначе среднее за сутки
+        var hrvNight: [Int: [Double]] = [:], hrvDay: [Int: [Double]] = [:]
+        for s in try await hrvS {
+            let v = s.quantity.doubleValue(for: ms)
+            let k = dayIndex(s.startDate.addingTimeInterval(3 * 3600))
+            guard k >= 0 && k < n else { continue }
+            if let sp = nightSpan[k], s.startDate >= sp.0, s.startDate <= sp.1 { hrvNight[k, default: []].append(v) }
+            let kd = dayIndex(s.startDate)
+            if kd >= 0 && kd < n { hrvDay[kd, default: []].append(v) }
+        }
+        for k in 0..<n {
+            if let a = hrvNight[k], !a.isEmpty { days[k].hrv = mean(a) }
+            else if let a = hrvDay[k], !a.isEmpty { days[k].hrv = mean(a) }
+        }
+
+        // Тренировки: поминутный пульс, кэшируются
+        var loads: [LoadWorkout] = []
+        for w in try await woS where w.duration >= 10 * 60 {
+            if let c = cache.get(w.uuid) { loads.append(c); continue }
+            let info = WorkoutTypeInfo.of(w.workoutActivityType)
+            let dur = max(1, Int((w.duration / 60).rounded()))
+            let hrs = (try? await quantitySamples(heartRate, w.startDate, w.endDate)) ?? []
+            var sum = [Double](repeating: 0, count: dur), cnt = [Double](repeating: 0, count: dur)
+            for s in hrs {
+                let i = Int(s.startDate.timeIntervalSince(w.startDate) / 60)
+                if i >= 0 && i < dur { sum[i] += s.quantity.doubleValue(for: bpm); cnt[i] += 1 }
+            }
+            var perMin = (0..<dur).map { cnt[$0] > 0 ? Int((sum[$0] / cnt[$0]).rounded()) : 0 }
+            // короткие пропуски датчика заполняем последним значением
+            var last = 0, gap = 0
+            for i in perMin.indices {
+                if perMin[i] > 0 { last = perMin[i]; gap = 0 }
+                else if last > 0 && gap < 5 { perMin[i] = last; gap += 1 }
+            }
+            let distType: HKQuantityType? = info.isRun || info.isWalk ? distanceRun : info.isBike ? distanceBike : nil
+            let dist = distType.flatMap { w.statistics(for: $0)?.sumQuantity()?.doubleValue(for: .meter()) } ?? 0
+            let kcal = w.statistics(for: activeEnergy)?.sumQuantity()?.doubleValue(for: .kilocalorie())
+            let r = LoadWorkout(id: w.uuid, start: w.startDate, minutes: dur, activity: w.workoutActivityType.rawValue,
+                                group: info.group, hr: perMin, distance: dist, kcal: kcal)
+            loads.append(r)
+            if w.endDate < now.addingTimeInterval(-3600) { cache.put(r) }
+        }
+        cache.save()
+        return TrainingHistory(today: today, workouts: loads.sorted { $0.start < $1.start }, days: days)
+    }
+
     // MARK: Сон
 
     private func buildSleep(_ samples: [HKCategorySample], minute: (Date) -> Int, slots: Int, days: Int)
@@ -252,6 +357,7 @@ final class HealthService {
         if var cached = cache.get(w.uuid) {
             // смещение минут меняется каждый день — пересчитываем
             cached.start = startM; cached.end = endM
+            cached.type = WorkoutTypeInfo.of(w.workoutActivityType).name
             return cached
         }
         let info = WorkoutTypeInfo.of(w.workoutActivityType)
@@ -327,27 +433,31 @@ final class HealthService {
 }
 
 struct WorkoutTypeInfo {
-    var name: String, symbol: String, isRun = false, isBike = false, isWalk = false
+    var name: String, symbol: String, isRun = false, isBike = false, isWalk = false, group: SportGroup = .other
+
+    static func of(raw: UInt) -> WorkoutTypeInfo { of(HKWorkoutActivityType(rawValue: raw) ?? .other) }
 
     static func of(_ t: HKWorkoutActivityType) -> WorkoutTypeInfo {
         switch t {
-        case .running: return .init(name: "Бег", symbol: "figure.run", isRun: true)
-        case .walking: return .init(name: "Ходьба", symbol: "figure.walk", isWalk: true)
-        case .hiking: return .init(name: "Хайкинг", symbol: "figure.hiking", isWalk: true)
-        case .cycling: return .init(name: "Велосипед", symbol: "figure.outdoor.cycle", isBike: true)
-        case .swimming: return .init(name: "Плавание", symbol: "figure.pool.swim")
+        case .running: return .init(name: tr("Бег", "Run"), symbol: "figure.run", isRun: true, group: .run)
+        case .walking: return .init(name: tr("Ходьба", "Walk"), symbol: "figure.walk", isWalk: true, group: .walk)
+        case .hiking: return .init(name: tr("Хайкинг", "Hike"), symbol: "figure.hiking", isWalk: true, group: .walk)
+        case .cycling: return .init(name: tr("Велосипед", "Ride"), symbol: "figure.outdoor.cycle", isBike: true, group: .ride)
+        case .swimming: return .init(name: tr("Плавание", "Swim"), symbol: "figure.pool.swim", group: .swim)
         case .traditionalStrengthTraining, .functionalStrengthTraining:
-            return .init(name: "Силовая", symbol: "dumbbell.fill")
-        case .highIntensityIntervalTraining: return .init(name: "ВИИТ", symbol: "bolt.heart.fill")
-        case .yoga: return .init(name: "Йога", symbol: "figure.yoga")
-        case .rowing: return .init(name: "Гребля", symbol: "figure.rower")
-        case .elliptical: return .init(name: "Эллипс", symbol: "figure.elliptical")
-        case .soccer: return .init(name: "Футбол", symbol: "figure.soccer")
-        case .boxing, .martialArts: return .init(name: "Единоборства", symbol: "figure.boxing")
-        case .coreTraining: return .init(name: "Кор", symbol: "figure.core.training")
-        case .mixedCardio: return .init(name: "Кардио", symbol: "heart.fill")
-        case .cooldown: return .init(name: "Заминка", symbol: "figure.cooldown")
-        default: return .init(name: "Тренировка", symbol: "figure.mixed.cardio")
+            return .init(name: tr("Силовая", "Strength"), symbol: "dumbbell.fill", group: .strength)
+        case .highIntensityIntervalTraining: return .init(name: tr("ВИИТ", "HIIT"), symbol: "bolt.heart.fill", group: .strength)
+        case .yoga: return .init(name: tr("Йога", "Yoga"), symbol: "figure.yoga")
+        case .rowing: return .init(name: tr("Гребля", "Rowing"), symbol: "figure.rower")
+        case .elliptical: return .init(name: tr("Эллипс", "Elliptical"), symbol: "figure.elliptical")
+        case .soccer: return .init(name: tr("Футбол", "Soccer"), symbol: "figure.soccer", group: .team)
+        case .basketball: return .init(name: tr("Баскетбол", "Basketball"), symbol: "figure.basketball", group: .team)
+        case .tennis: return .init(name: tr("Теннис", "Tennis"), symbol: "figure.tennis", group: .team)
+        case .boxing, .martialArts: return .init(name: tr("Единоборства", "Martial arts"), symbol: "figure.boxing", group: .strength)
+        case .coreTraining: return .init(name: tr("Кор", "Core"), symbol: "figure.core.training", group: .strength)
+        case .mixedCardio: return .init(name: tr("Кардио", "Cardio"), symbol: "heart.fill")
+        case .cooldown: return .init(name: tr("Заминка", "Cooldown"), symbol: "figure.cooldown")
+        default: return .init(name: tr("Тренировка", "Workout"), symbol: "figure.mixed.cardio")
         }
     }
 }
@@ -371,6 +481,30 @@ final class WorkoutCache {
         guard dirty else { return }
         let cutoff = Date().addingTimeInterval(-100 * 86400)
         items = items.filter { $0.value.startDate > cutoff }
+        if let d = try? JSONEncoder().encode(items) { try? d.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) }
+        dirty = false
+    }
+}
+
+/// Кэш тренировок для нагрузки (поминутный пульс), 200 дней
+final class LoadCache {
+    private var items: [UUID: LoadWorkout] = [:]
+    private var dirty = false
+    private let url: URL = {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("loads-v1.json")
+    }()
+
+    init() {
+        if let d = try? Data(contentsOf: url), let v = try? JSONDecoder().decode([UUID: LoadWorkout].self, from: d) { items = v }
+    }
+    func get(_ id: UUID) -> LoadWorkout? { items[id] }
+    func put(_ r: LoadWorkout) { items[r.id] = r; dirty = true }
+    func save() {
+        guard dirty else { return }
+        let cutoff = Date().addingTimeInterval(-200 * 86400)
+        items = items.filter { $0.value.start > cutoff }
         if let d = try? JSONEncoder().encode(items) { try? d.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) }
         dirty = false
     }
