@@ -37,8 +37,7 @@ struct WorkoutRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: w.symbol).foregroundStyle(.white).frame(width: 38, height: 38)
-                .background(Circle().fill(Palette.activity))
+            SportIcon(symbol: w.symbol, size: 40)
             VStack(alignment: .leading, spacing: 2) {
                 Text(w.type).font(.headline)
                 Text(w.startDate.formatted(.dateTime.weekday(.abbreviated).day().month().hour().minute().locale(Fmt.loc)))
@@ -182,7 +181,7 @@ struct WorkoutDetail: View {
     }
 
     private var routeMap: some View {
-        Card(title: tr("Маршрут", "Route"), subtitle: tr("Нажмите на карту, чтобы открыть её целиком", "Tap the map to open it full screen")) {
+        Card(title: tr("Маршрут", "Route")) {
             RouteMap(route: a.route, highlight: highlightSegments, marker: markerCoord, interactive: false)
                 .frame(height: 210)
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -228,11 +227,6 @@ struct WorkoutDetail: View {
     private func distanceAt(_ t: Int) -> String {
         guard a.dist > 300, t < a.stream.count else { return "" }
         return " · " + Fmt.two(a.stream[t].distance / 1000) + tr(" км", " km")
-    }
-
-    private var hint: String {
-        chosen.isEmpty ? tr("Нажмите и ведите пальцем по графику. Нажмите на отрезки ниже, чтобы выделить их.", "Touch and drag on the chart. Tap splits below to highlight them.")
-                       : tr("Показаны только выбранные отрезки", "Showing only the selected splits")
     }
 
     // MARK: Общий график: пульс, темп, высота
@@ -347,7 +341,8 @@ struct WorkoutDetail: View {
                     Text(tr("минута ", "minute ") + clock(p.t) + distanceAt(p.t)).font(.caption).foregroundStyle(.secondary)
                 }
             } else {
-                Text(hint).font(.caption).foregroundStyle(.secondary)
+                Text(" ").font(.subheadline)
+                Text(" ").font(.caption)
             }
             Chart {
                 if shown.contains(.ele) && available.contains(.ele) {
@@ -387,9 +382,6 @@ struct WorkoutDetail: View {
             .chartXSelection(value: $sel)
             .chartXAxisLabel(position: .bottom) { Text(tr("минуты", "minutes")) }
             .frame(height: 220)
-            Text(tr("Пульс — верхняя линия, темп — нижняя (выше — быстрее), высота — серый фон. Нажмите на название, чтобы скрыть линию.",
-                    "Heart rate on top, pace below (higher is faster), elevation as the gray background. Tap a name to hide a line."))
-                .font(.caption).foregroundStyle(.secondary)
         }
     }
 
@@ -403,9 +395,7 @@ struct WorkoutDetail: View {
 
     private var splits: some View {
         let best = a.splits.filter { !$0.partial }.map(\.sec).min() ?? 0
-        let hasEle = a.splits.contains { $0.elevGain != nil }
-        return Card(title: tr("Отрезки по километрам", "Kilometer splits"),
-                    subtitle: tr("Нажмите на отрезки, чтобы выделить их на графиках", "Tap splits to highlight them on the charts")) {
+        return Card(title: tr("Отрезки по километрам", "Kilometer splits")) {
             VStack(spacing: 0) {
                 row(tr("Км", "Km"), tr("Темп", "Pace"), tr("Т/у", "GAP"), tr("Пульс", "HR"), tr("Каденс", "Cad."), tr("Подъём", "Gain"))
                     .font(.caption).foregroundStyle(.secondary)
@@ -432,10 +422,6 @@ struct WorkoutDetail: View {
                     }
                 }
             }
-            Text((hasEle ? "" : tr("Нет высоты по маршруту, поэтому Т/у равен темпу. ", "No route altitude, so GAP equals pace. "))
-                 + tr("Т/у — темп с учётом уклона: каким был бы темп на ровном месте при тех же усилиях (модель Минетти). Подъём — набор высоты на отрезке по данным часов.",
-                      "GAP is grade-adjusted pace: your pace on flat ground for the same effort (Minetti model). Gain is the climb within the split from the watch."))
-                .font(.caption).foregroundStyle(.secondary)
         }
     }
 
@@ -499,4 +485,30 @@ struct RouteMap: View {
 private struct TopCardBottom: PreferenceKey {
     static var defaultValue: CGFloat = .infinity
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
+/// Значок вида спорта: скруглённый квадрат с мягким градиентом
+struct SportIcon: View {
+    var symbol: String
+    var size: CGFloat = 36
+
+    static func color(_ symbol: String) -> Color {
+        if symbol.contains("run") { return Color(red: 1.0, green: 0.50, blue: 0.20) }
+        if symbol.contains("walk") || symbol.contains("hiking") { return Color(red: 0.20, green: 0.72, blue: 0.45) }
+        if symbol.contains("cycle") { return Color(red: 0.15, green: 0.55, blue: 0.95) }
+        if symbol.contains("swim") { return Color(red: 0.10, green: 0.70, blue: 0.85) }
+        if symbol.contains("soccer") || symbol.contains("basketball") || symbol.contains("tennis") { return Color(red: 0.10, green: 0.65, blue: 0.60) }
+        if symbol.contains("dumbbell") || symbol.contains("boxing") || symbol.contains("core") || symbol.contains("bolt") { return Color(red: 0.95, green: 0.35, blue: 0.30) }
+        return Color(red: 0.45, green: 0.55, blue: 0.65)
+    }
+
+    var body: some View {
+        let c = Self.color(symbol)
+        Image(systemName: symbol)
+            .font(.system(size: size * 0.48, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: size, height: size)
+            .background(RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
+                .fill(LinearGradient(colors: [c.opacity(0.85), c], startPoint: .top, endPoint: .bottom)))
+    }
 }

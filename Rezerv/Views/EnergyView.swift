@@ -125,7 +125,7 @@ struct EnergyView: View {
                 ForEach(wos) { w in
                     let drain = s.points.filter { $0.m >= w.start && $0.m < w.end + EnergyConfig.postWorkoutMin }
                         .reduce(0) { $0 + $1.parts.activity }
-                    eventRow(icon: w.symbol, color: Palette.activity, title: w.type,
+                    eventRow(icon: w.symbol, color: SportIcon.color(w.symbol), title: w.type,
                              detail: "\(Fmt.time(w.startDate)), \(Fmt.hm(w.duration))", delta: drain)
                 }
                 if night == nil && wos.isEmpty {
