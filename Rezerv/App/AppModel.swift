@@ -107,6 +107,7 @@ final class AppModel: ObservableObject {
         let now = Date()
         do {
             let hs = HealthService.shared
+            if hs.needsNewAuthorization && !background { try? await hs.requestAuthorization() }
             autoProfile = await hs.loadProfile(now: now)
             var p = autoProfile
             if overrideMaxHR > 0 { p.maxHR = overrideMaxHR }

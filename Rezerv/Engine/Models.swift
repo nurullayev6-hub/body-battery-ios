@@ -95,6 +95,8 @@ struct RawData {
     var workouts: [WorkoutRecord]     // тренировки отображаемой недели
     var allWorkouts: [WorkoutRecord]  // все тренировки за 90 дней (для VO2max)
     var vo2Apple: [TimedValue]        // HKQuantityTypeIdentifierVO2Max
+    var hourDistance: [Double] = []   // ходьба и бег по часам недели, м (days × 24)
+    var hourFlights: [Double] = []    // этажи по часам недели
 
     var slotCount: Int { heartRate.count }
 
@@ -214,6 +216,9 @@ struct DailyHealth: Codable, Equatable {
     var sleepOnset: Double?   // время засыпания, минуты от 18:00 предыдущего дня
     var sleepWake: Double?    // время пробуждения, минуты от 18:00 предыдущего дня
     var resp: Double?         // дыхание во сне/за день, вдох/мин
+    var steps: Double?        // шаги за день
+    var distance: Double?     // ходьба и бег за день, м
+    var flights: Double?      // пройдено этажей
 }
 
 struct TrainingHistory {

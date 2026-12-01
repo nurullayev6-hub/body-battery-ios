@@ -15,6 +15,7 @@ enum Palette {
     static let nodata = Color.gray.opacity(0.35)
     static let heart = Color(red: 0.90, green: 0.25, blue: 0.30)
     static let pace = Color(red: 0.20, green: 0.62, blue: 0.95)
+    static let steps = Color(red: 0.96, green: 0.42, blue: 0.20)
 
     static func level(_ v: Double) -> Color {
         v >= 76 ? Color(red: 0.13, green: 0.60, blue: 0.45)
@@ -73,6 +74,12 @@ enum Fmt {
     static func one(_ v: Double) -> String { dec(String(format: "%.1f", v)) }
     static func two(_ v: Double) -> String { dec(String(format: "%.2f", v)) }
     static func dec(_ s: String) -> String { Lang.isEnglish ? s : s.replacingOccurrences(of: ".", with: ",") }
+    /// 12 345 — целое с разделителем тысяч
+    static func int(_ v: Double) -> String { Int(v.rounded()).formatted(.number.locale(loc)) }
+    /// «9,2» — километры без единицы
+    static func kmValue(_ meters: Double) -> String { meters >= 100_000 ? int(meters / 1000) : one(meters / 1000) }
+    /// «9,2 км»
+    static func km(_ meters: Double) -> String { kmValue(meters) + tr(" км", " km") }
     static func signed(_ v: Double) -> String { (v >= 0 ? "+" : "−") + String(Int(abs(v).rounded())) }
 }
 

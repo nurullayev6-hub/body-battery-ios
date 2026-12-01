@@ -76,7 +76,7 @@ struct TodayView: View {
         }
     }
 
-    /// Плитки: сон, пульс покоя, HRV, готовность
+    /// Плитки: сон, пульс покоя, HRV, готовность, шаги
     private func tiles(_ rep: TrainingReport) -> some View {
         let night = model.night(endingOn: 7)
         return Grid(horizontalSpacing: 12, verticalSpacing: 12) {
@@ -104,6 +104,15 @@ struct TodayView: View {
                          value: rep.readiness.map { "\($0.score)" } ?? "—", unit: tr("из 100", "of 100"),
                          note: rep.readiness?.title ?? "")
                 }
+            }
+            GridRow {
+                NavigationLink { StepsView() } label: {
+                    let d = StepsDay.make(model, day: 7)
+                    Tile(icon: "figure.walk", color: Palette.steps, title: tr("Шаги", "Steps"),
+                         value: Fmt.int(d.steps), unit: Fmt.km(d.meters),
+                         note: tr("этажей \(Int(d.flights.rounded())) · ходьба \(Fmt.hm(d.activeMinutes))", "flights \(Int(d.flights.rounded())) · walking \(Fmt.hm(d.activeMinutes))"))
+                }
+                .gridCellColumns(2)
             }
         }
         .buttonStyle(.plain)

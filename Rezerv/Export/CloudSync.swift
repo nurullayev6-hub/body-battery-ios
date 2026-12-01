@@ -300,6 +300,8 @@ struct CloudPayload {
                 let key = day(d.date)
                 set(key, "rhr", r1(d.rhr)); set(key, "hrv", r1(d.hrv)); set(key, "sleepMin", r1(d.sleepMin))
                 set(key, "sleepOnsetMin", r1(d.sleepOnset)); set(key, "resp", r1(d.resp))
+                set(key, "steps", d.steps.map { Int($0.rounded()) }); set(key, "distanceKm", r2(d.distance.map { $0 / 1000 }))
+                set(key, "flights", d.flights.map { Int($0.rounded()) })
             }
         }
         if let report {
