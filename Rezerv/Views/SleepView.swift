@@ -23,6 +23,7 @@ struct SleepView: View {
                 .padding(.horizontal, 16)
                 .padding(.bottom, 24)
             }
+            .dayMiniHeader(model.night(endingOn: model.selectedDay).map { Fmt.hm($0.asleep) + tr(" · оценка ", " · score ") + "\($0.score)" })
             .background(Color(.systemGroupedBackground))
             .navigationTitle(tr("Сон", "Sleep"))
             .toolbar { SettingsButton() }

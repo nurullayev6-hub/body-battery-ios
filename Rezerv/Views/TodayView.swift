@@ -233,6 +233,7 @@ struct ReadinessView: View {
             }
             .padding(16)
         }
+        .dayMiniHeader(snap?.readiness.map { tr("готовность ", "readiness ") + "\($0.score)" })
         .background(Color(.systemGroupedBackground))
         .navigationTitle(tr("Готовность", "Readiness"))
         .navigationBarTitleDisplayMode(.inline)
