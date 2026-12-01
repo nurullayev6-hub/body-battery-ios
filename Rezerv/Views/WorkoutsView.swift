@@ -463,7 +463,7 @@ struct WorkoutDetail: View {
         return Card(title: tr("Пульсовые зоны", "Heart rate zones")) {
             VStack(spacing: 8) {
                 ForEach(0..<5, id: \.self) { i in
-                    ZoneRow(index: i, minutes: a.zones[i], total: total, maxHR: model.profile.maxHR)
+                    ZoneRow(index: i, minutes: a.zones[i], total: total, maxHR: model.profile.maxHR, rest: model.profile.restingHR)
                 }
             }
         }
@@ -476,11 +476,12 @@ struct ZoneRow: View {
     var minutes: Int
     var total: Int
     var maxHR: Double
+    var rest: Double
 
     var body: some View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 0) {
-                Text("Z\(index + 1) (\(HRZoneSettings.range(index, maxHR: maxHR)))").font(.footnote.weight(.semibold)).monospacedDigit()
+                Text("Z\(index + 1) (\(HRZoneSettings.range(index, maxHR: maxHR, rest: rest)))").font(.footnote.weight(.semibold)).monospacedDigit()
                 Text(hrZones[index].note).font(.caption2).foregroundStyle(.secondary)
             }
             .frame(width: 92, alignment: .leading)

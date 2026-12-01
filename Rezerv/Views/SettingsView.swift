@@ -201,14 +201,14 @@ struct ProfileSettingsView: View {
                     Button(tr("Сохранить зоны", "Save zones")) { applyZones() }
                 }
                 ForEach(0..<5, id: \.self) { i in
-                    LabeledContent("Z\(i + 1) · \(hrZones[i].note)", value: HRZoneSettings.range(i, maxHR: model.profile.maxHR) + tr(" уд/мин", " bpm"))
+                    LabeledContent("Z\(i + 1) · \(hrZones[i].note)", value: HRZoneSettings.range(i, maxHR: model.profile.maxHR, rest: model.profile.restingHR) + tr(" уд/мин", " bpm"))
                         .font(.footnote)
                 }
             } header: {
                 Text(tr("Пульсовые зоны", "Heart rate zones"))
             } footer: {
-                Text(tr("«Авто» — 50/60/70/80/90% от макс. пульса. Другие приложения не могут прочитать зоны Apple из Здоровья, поэтому, чтобы были как в часах, выберите «Свои» и перепишите нижние границы зон 2–5: на iPhone откройте приложение Watch → Тренировка → Пульсовые зоны.",
-                        "Auto is 50/60/70/80/90% of max HR. Other apps can't read Apple's zones from Health, so to match your watch choose Custom and copy the lower bounds of zones 2–5: on iPhone open the Watch app → Workout → Heart Rate Zones."))
+                Text(tr("«Авто» считает зоны как Apple Watch: по резерву пульса от пульса покоя \(Int(model.profile.restingHR)) до макс. \(Int(model.profile.maxHR)). Границы зон 2–5 — 60/70/80/90% резерва. Сами зоны Apple другие приложения прочитать не могут, поэтому числа могут отличаться на 1–3 удара, если у Apple другой пульс покоя или макс. Чтобы было точно как в часах, выберите «Свои» и перепишите нижние границы зон 2–5: приложение Watch на iPhone → Тренировка → Пульсовые зоны.",
+                        "Auto works like Apple Watch: heart rate reserve from resting HR \(Int(model.profile.restingHR)) to max \(Int(model.profile.maxHR)). Zones 2–5 start at 60/70/80/90% of the reserve. Other apps can't read Apple's own zones, so values may differ by 1–3 bpm if Apple uses a different resting or max HR. To match exactly, choose Custom and copy the lower bounds of zones 2–5: Watch app on iPhone → Workout → Heart Rate Zones."))
             }
         }
         .navigationTitle(tr("Профиль и пульс", "Profile and heart rate"))

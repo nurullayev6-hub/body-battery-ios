@@ -21,23 +21,26 @@ enum HRZoneSettings {
         let b = bounds
         return manual && b.count == 4 && zip(b, b.dropFirst()).allSatisfy { $0 < $1 } && b[0] > 0
     }
-    /// Нижние границы зон 1–5 в уд/мин. При своих зонах всё ниже зоны 2 считается зоной 1.
-    static func lowers(maxHR: Double) -> [Double] {
+    /// Нижние границы зон 1–5 в уд/мин; всё ниже зоны 2 считается зоной 1.
+    /// «Авто» — как автоматические зоны Apple Watch: по резерву пульса (Карвонен),
+    /// границы зон 2–5 = покой + 60/70/80/90% от (макс − покой).
+    static func lowers(maxHR: Double, rest: Double) -> [Double] {
         if useManual { return [0] + bounds.map(Double.init) }
-        return [0.5, 0.6, 0.7, 0.8, 0.9].map { ($0 * maxHR).rounded() }
+        let r = min(max(30, rest), maxHR - 20)
+        return [0] + [0.6, 0.7, 0.8, 0.9].map { (r + $0 * (maxHR - r)).rounded() }
     }
     /// «<123», «123–140», «≥168»
-    static func range(_ i: Int, maxHR: Double) -> String {
-        let lo = lowers(maxHR: maxHR).map { Int($0) }
+    static func range(_ i: Int, maxHR: Double, rest: Double) -> String {
+        let lo = lowers(maxHR: maxHR, rest: rest).map { Int($0) }
         if i == 0 { return "<\(lo[1])" }
         if i == 4 { return "≥\(lo[4])" }
         return "\(lo[i])–\(lo[i + 1] - 1)"
     }
 }
 
-func zoneIndex(_ hr: Double, maxHR: Double) -> Int {
+func zoneIndex(_ hr: Double, maxHR: Double, rest: Double) -> Int {
     var z = -1
-    for (i, lo) in HRZoneSettings.lowers(maxHR: maxHR).enumerated() where hr >= lo { z = i }
+    for (i, lo) in HRZoneSettings.lowers(maxHR: maxHR, rest: rest).enumerated() where hr >= lo { z = i }
     return z
 }
 
@@ -101,7 +104,7 @@ enum WorkoutEngine {
         var trimp = 0.0, kcal = 0.0
         for p in st {
             guard let h = p.hr else { continue }
-            let z = zoneIndex(h, maxHR: P.maxHR)
+            let z = zoneIndex(h, maxHR: P.maxHR, rest: P.restingHR)
             if z >= 0 { zones[z] += 1 }
             trimp += trimpPerMin(clamp((h - P.restingHR) / P.hrReserve, 0, 1))
             kcal += kcalPerMin(h, P)
