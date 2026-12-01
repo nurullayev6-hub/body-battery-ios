@@ -141,29 +141,45 @@ struct LevelRing: View {
     }
 }
 
-/// Полоса выбора дня недели (1…7)
+/// Выбор дня недели (1…7): мини-столбик диапазона резерва за день, день недели и число
 struct DayStrip: View {
     @EnvironmentObject var model: AppModel
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 4) {
             ForEach(1...7, id: \.self) { k in
                 let d = model.dayDate(k)
                 let sel = model.selectedDay == k
+                let sum = model.summary(day: k)
                 Button {
-                    model.selectedDay = k
+                    withAnimation(.easeInOut(duration: 0.2)) { model.selectedDay = k }
                 } label: {
-                    VStack(spacing: 2) {
-                        Text(k == 7 ? tr("Сег.", "Today") : Fmt.dayShort(d)).font(.caption2)
+                    VStack(spacing: 3) {
+                        GeometryReader { g in
+                            ZStack(alignment: .bottom) {
+                                Capsule().fill(Color.primary.opacity(0.07))
+                                if let s = sum {
+                                    Capsule().fill(Palette.level((s.high + s.low) / 2))
+                                        .frame(height: max(6, g.size.height * CGFloat(max(0, s.high - s.low)) / 100))
+                                        .offset(y: -g.size.height * CGFloat(max(0, s.low)) / 100)
+                                }
+                            }
+                        }
+                        .frame(width: 10, height: 60)
+                        .padding(.bottom, 4)
+                        Text(k == 7 ? tr("Сег", "Tod") : Fmt.dayShort(d)).font(.caption2)
+                            .foregroundStyle(sel ? Palette.accent : .secondary)
                         Text(Fmt.dayNum(d)).font(.subheadline.weight(.semibold))
+                            .foregroundStyle(sel ? Palette.accent : .primary)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 8)
-                    .background(RoundedRectangle(cornerRadius: 12).fill(sel ? Palette.accent : Color(.secondarySystemGroupedBackground)))
-                    .foregroundStyle(sel ? Color.white : Color.primary)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(sel ? Palette.accent.opacity(0.14) : Color.clear))
                 }
                 .buttonStyle(.plain)
             }
         }
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color(.secondarySystemGroupedBackground)))
     }
 }

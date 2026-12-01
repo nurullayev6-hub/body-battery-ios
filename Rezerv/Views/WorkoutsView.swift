@@ -46,7 +46,15 @@ struct WorkoutRow: View {
             Spacer()
             VStack(alignment: .trailing, spacing: 2) {
                 if a.dist > 300 { Text("\(Fmt.one(a.dist / 1000)) " + tr("км", "km")).font(.subheadline.weight(.semibold)) }
-                Text(Fmt.hm(a.dur)).font(.caption).foregroundStyle(.secondary)
+                HStack(spacing: 4) {
+                    Text(Fmt.hm(a.dur)).foregroundStyle(.secondary)
+                    if a.avgHR > 0 {
+                        Text("·").foregroundStyle(.secondary)
+                        Image(systemName: "heart.fill").font(.system(size: 9)).foregroundStyle(Palette.heart)
+                        Text("\(a.avgHR)").foregroundStyle(Palette.heart)
+                    }
+                }
+                .font(.caption).monospacedDigit()
             }
         }
     }
@@ -487,7 +495,7 @@ private struct TopCardBottom: PreferenceKey {
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
-/// Значок вида спорта: скруглённый квадрат с мягким градиентом
+/// Значок вида спорта: мягкий кружок с цветным значком
 struct SportIcon: View {
     var symbol: String
     var size: CGFloat = 36
@@ -505,10 +513,9 @@ struct SportIcon: View {
     var body: some View {
         let c = Self.color(symbol)
         Image(systemName: symbol)
-            .font(.system(size: size * 0.48, weight: .semibold))
-            .foregroundStyle(.white)
+            .font(.system(size: size * 0.5, weight: .semibold))
+            .foregroundStyle(c)
             .frame(width: size, height: size)
-            .background(RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
-                .fill(LinearGradient(colors: [c.opacity(0.85), c], startPoint: .top, endPoint: .bottom)))
+            .background(Circle().fill(c.opacity(0.16)))
     }
 }
