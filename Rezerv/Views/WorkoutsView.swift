@@ -151,9 +151,13 @@ struct WorkoutDetail: View {
                             .font(.caption).foregroundStyle(.secondary)
                         Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 14) {
                             GridRow {
-                                Stat(label: tr("Время", "Time"), value: Fmt.clock(a.seconds / 60))
+                                Stat(label: tr("Время в движении", "Moving time"), value: Fmt.clock(a.seconds / 60))
+                                Stat(label: tr("Общее время", "Elapsed time"), value: workout.elapsed.map { Fmt.clock($0 / 60) } ?? "—")
+                            }
+                            GridRow {
                                 if a.dist > 300 { Stat(label: tr("Дистанция", "Distance"), value: Fmt.one(a.dist / 1000), unit: tr("км", "km")) }
                                 else { Stat(label: tr("Калории", "Calories"), value: "\(Int(a.kcal.rounded()))", unit: tr("ккал", "kcal")) }
+                                Stat(label: tr("Погода", "Weather"), value: weather ?? "—")
                             }
                             GridRow {
                                 if let p = a.pace { Stat(label: tr("Темп", "Pace"), value: Fmt.pace(p), unit: tr("/км", "/km")) }
@@ -171,12 +175,7 @@ struct WorkoutDetail: View {
                                     Stat(label: tr("Калории", "Calories"), value: "\(Int(a.kcal.rounded()))", unit: tr("ккал", "kcal"))
                                 }
                                 GridRow {
-                                    Stat(label: tr("Набор высоты", "Elevation gain"), value: a.elev > 0 ? "+\(a.elev)" : "—", unit: tr("м", "m"))
-                                    Stat(label: tr("Погода", "Weather"), value: weather ?? "—")
-                                }
-                            } else if weather != nil {
-                                GridRow {
-                                    Stat(label: tr("Погода", "Weather"), value: weather ?? "—")
+                                    Stat(label: tr("Набор высоты", "Elevation gain"), value: "+\(a.elev)", unit: tr("м", "m"))
                                     Color.clear.frame(height: 1)
                                 }
                             }
@@ -459,34 +458,38 @@ struct WorkoutDetail: View {
         }
     }
 
-    /// Диапазон пульса зоны по макс. пульсу профиля: «<131», «131–149», «>168»
-    private func zoneRange(_ i: Int) -> String {
-        let m = model.profile.maxHR
-        let lo = [0.5, 0.6, 0.7, 0.8, 0.9].map { Int((m * $0).rounded()) }
-        let u = tr(" уд/мин", " bpm")
-        if i == 0 { return "<\(lo[1])" + u }
-        if i == 4 { return "≥\(lo[4])" + u }
-        return "\(lo[i])–\(lo[i + 1] - 1)" + u
-    }
-
     private var zones: some View {
         let total = max(1, a.zones.reduce(0, +))
         return Card(title: tr("Пульсовые зоны", "Heart rate zones")) {
-            ForEach(0..<5, id: \.self) { i in
-                HStack {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Z\(i + 1) (\(hrZones[i].note))").font(.subheadline).lineLimit(1).minimumScaleFactor(0.8)
-                        Text(zoneRange(i)).font(.caption).monospacedDigit().foregroundStyle(.secondary)
-                    }
-                    .frame(width: 158, alignment: .leading)
-                    GeometryReader { g in
-                        RoundedRectangle(cornerRadius: 4).fill(Palette.zones[i])
-                            .frame(width: max(2, g.size.width * CGFloat(a.zones[i]) / CGFloat(total)))
-                    }
-                    .frame(height: 14)
-                    Text(Fmt.hm(a.zones[i])).font(.caption).monospacedDigit().frame(width: 70, alignment: .trailing)
+            VStack(spacing: 8) {
+                ForEach(0..<5, id: \.self) { i in
+                    ZoneRow(index: i, minutes: a.zones[i], total: total, maxHR: model.profile.maxHR)
                 }
             }
+        }
+    }
+}
+
+/// Компактная строка зоны: «Z1 (<123)», ниже мелко название, полоска и время
+struct ZoneRow: View {
+    var index: Int
+    var minutes: Int
+    var total: Int
+    var maxHR: Double
+
+    var body: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Z\(index + 1) (\(HRZoneSettings.range(index, maxHR: maxHR)))").font(.footnote.weight(.semibold)).monospacedDigit()
+                Text(hrZones[index].note).font(.caption2).foregroundStyle(.secondary)
+            }
+            .frame(width: 92, alignment: .leading)
+            GeometryReader { g in
+                RoundedRectangle(cornerRadius: 3).fill(Palette.zones[index])
+                    .frame(width: max(2, g.size.width * CGFloat(minutes) / CGFloat(total)))
+            }
+            .frame(height: 10)
+            Text(Fmt.hm(minutes)).font(.caption).monospacedDigit().foregroundStyle(.secondary).frame(width: 60, alignment: .trailing)
         }
     }
 }

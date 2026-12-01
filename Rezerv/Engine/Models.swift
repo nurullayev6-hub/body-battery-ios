@@ -63,6 +63,7 @@ struct WorkoutRecord: Identifiable, Codable, Equatable {
     var route: [RoutePoint]? = nil   // маршрут GPS (прорежен до ~400 точек)
     var tempC: Double? = nil         // погода из Здоровья: температура, °C
     var humidity: Double? = nil      // влажность, %
+    var elapsed: Double? = nil       // общее время от старта до финиша с паузами, сек
 
     var duration: Int { max(1, end - start) }
 }

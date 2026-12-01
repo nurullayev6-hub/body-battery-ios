@@ -6,10 +6,38 @@ var hrZones: [(lo: Double, name: String, note: String)] { [
     (0.9, tr("Зона 5", "Zone 5"), tr("максимум", "max")),
 ] }
 
+/// Пульсовые зоны: автоматически (50/60/70/80/90% от макс. пульса) или свои границы, как в часах
+enum HRZoneSettings {
+    static var manual: Bool {
+        get { UserDefaults.standard.bool(forKey: "zonesManual") }
+        set { UserDefaults.standard.set(newValue, forKey: "zonesManual") }
+    }
+    /// Нижние границы зон 2–5, уд/мин
+    static var bounds: [Int] {
+        get { (UserDefaults.standard.array(forKey: "zoneBounds") as? [Int]).flatMap { $0.count == 4 ? $0 : nil } ?? [] }
+        set { UserDefaults.standard.set(newValue, forKey: "zoneBounds") }
+    }
+    static var useManual: Bool {
+        let b = bounds
+        return manual && b.count == 4 && zip(b, b.dropFirst()).allSatisfy { $0 < $1 } && b[0] > 0
+    }
+    /// Нижние границы зон 1–5 в уд/мин. При своих зонах всё ниже зоны 2 считается зоной 1.
+    static func lowers(maxHR: Double) -> [Double] {
+        if useManual { return [0] + bounds.map(Double.init) }
+        return [0.5, 0.6, 0.7, 0.8, 0.9].map { ($0 * maxHR).rounded() }
+    }
+    /// «<123», «123–140», «≥168»
+    static func range(_ i: Int, maxHR: Double) -> String {
+        let lo = lowers(maxHR: maxHR).map { Int($0) }
+        if i == 0 { return "<\(lo[1])" }
+        if i == 4 { return "≥\(lo[4])" }
+        return "\(lo[i])–\(lo[i + 1] - 1)"
+    }
+}
+
 func zoneIndex(_ hr: Double, maxHR: Double) -> Int {
-    let p = hr / maxHR
     var z = -1
-    for (i, lo) in [0.5, 0.6, 0.7, 0.8, 0.9].enumerated() where p >= lo { z = i }
+    for (i, lo) in HRZoneSettings.lowers(maxHR: maxHR).enumerated() where hr >= lo { z = i }
     return z
 }
 
