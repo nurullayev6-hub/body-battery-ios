@@ -7,7 +7,7 @@ struct HeartView: View {
     var body: some View {
             ScrollView {
                 VStack(spacing: 16) {
-                    DayStrip()
+                    DayStrip(compact: true)
                     if let s = model.summary(day: model.selectedDay) {
                         let pts = s.points.filter { $0.hr != nil }
                         overview(pts)
@@ -21,10 +21,18 @@ struct HeartView: View {
                 .padding(.horizontal, 16)
                 .padding(.bottom, 24)
             }
+            .dayMiniHeader(heartMini)
             .background(Color(.systemGroupedBackground))
             .navigationTitle(tr("Пульс", "Heart"))
             .toolbar { SettingsButton() }
             .refreshable { await model.refresh() }
+    }
+
+    private var heartMini: String {
+        var parts: [String] = []
+        if let r = model.raw?.restingHR[model.selectedDay] ?? nil { parts.append(tr("покоя ", "resting ") + "\(Int(r.rounded()))") }
+        if let h = model.night(endingOn: model.selectedDay)?.hrvAvg { parts.append("HRV \(Int(h.rounded()))") }
+        return parts.joined(separator: " · ")
     }
 
     private func overview(_ pts: [EnergyPoint]) -> some View {

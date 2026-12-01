@@ -1,124 +1,265 @@
 import SwiftUI
 import UIKit
 
+/// Настройки: сверху состояние и главное, всё подробное — на отдельных экранах
 struct SettingsView: View {
     @EnvironmentObject var model: AppModel
     @Environment(\.dismiss) private var dismiss
-    @State private var maxHR = ""
-    @State private var restHR = ""
-    @State private var lthr = ""
+    @State private var refreshing = false
+
+    private var healthComplete: Bool {
+        let r = model.raw
+        return (r?.heartRate.compactMap { $0 }.count ?? 0) > 0
+            && (model.history?.days.contains { $0.hrv != nil } ?? false)
+            && (r?.sleepWindows.compactMap { $0 }.count ?? 0) > 0
+    }
 
     var body: some View {
         NavigationStack {
             Form {
-                Section(tr("Язык и оформление", "Language and appearance")) {
-                    Picker(tr("Язык", "Language"), selection: $model.language) {
+                statusSection
+
+                Section(tr("Основное", "General")) {
+                    Picker(selection: $model.language) {
                         ForEach(AppLanguage.allCases) { Text($0.title).tag($0) }
+                    } label: { SettingsLabel(tr("Язык", "Language"), "globe", .blue) }
+                    HStack(spacing: 12) {
+                        SettingsIcon(symbol: "moon.fill", color: Color(.systemGray))
+                        Picker(tr("Тема", "Theme"), selection: $model.theme) {
+                            ForEach(ThemeChoice.allCases) { Text($0.title).tag($0) }
+                        }
+                        .pickerStyle(.segmented)
                     }
-                    Picker(tr("Тема", "Theme"), selection: $model.theme) {
-                        ForEach(ThemeChoice.allCases) { Text($0.title).tag($0) }
+                    Toggle(isOn: $model.lowAlert) {
+                        SettingsLabel(tr("Предупреждать о низком резерве", "Low reserve alert"), "bell.fill", .red)
                     }
-                    .pickerStyle(.segmented)
+                    if model.lowAlert {
+                        Stepper(value: $model.lowAlertLevel, in: 10...60, step: 5) {
+                            HStack {
+                                Text(tr("Когда резерв ниже", "When reserve is below"))
+                                Spacer()
+                                Text("\(model.lowAlertLevel)").fontWeight(.semibold).monospacedDigit()
+                            }
+                        }
+                        .padding(.leading, 41)
+                    }
+                }
+
+                Section(tr("Мои данные", "My data")) {
+                    NavigationLink { ProfileSettingsView() } label: {
+                        row(tr("Профиль и пульс", "Profile and heart rate"), "person.fill", .orange,
+                            value: tr("макс ", "max ") + "\(Int(model.profile.maxHR))")
+                    }
+                    NavigationLink { Form { CloudSyncSection() }.navigationTitle(tr("Резерв Облако", "Rezerv Cloud")) } label: {
+                        row(tr("Резерв Облако", "Rezerv Cloud"), "icloud.fill", .blue,
+                            value: CloudSync.isRegistered ? tr("Подключено", "Connected") : tr("Выключено", "Off"),
+                            valueColor: CloudSync.isRegistered ? .green : .secondary)
+                    }
+                    NavigationLink { HealthDataView() } label: {
+                        row(tr("Данные из Здоровья", "Health data"), "heart.fill", .pink,
+                            value: healthComplete ? tr("всё есть", "complete") : tr("проверьте", "check"),
+                            valueColor: healthComplete ? .secondary : .orange)
+                    }
+                }
+
+                Section(tr("Справка", "About")) {
+                    NavigationLink { HowReserveView() } label: {
+                        SettingsLabel(tr("Как считается резерв", "How the reserve works"), "info", .teal)
+                    }
+                    NavigationLink { Form { AnalysisSyncSection() }.navigationTitle(tr("Дополнительно", "Advanced")) } label: {
+                        SettingsLabel(tr("Дополнительно", "Advanced"), "ellipsis", .gray)
+                    }
                 }
 
                 Section {
-                    LabeledContent(tr("Возраст", "Age"), value: "\(model.profile.age)")
-                    LabeledContent(tr("Вес", "Weight"), value: Fmt.one(model.profile.weight) + tr(" кг", " kg"))
-                    LabeledContent(tr("Норма HRV (30 дней)", "HRV baseline (30 days)"), value: Fmt.one(model.profile.hrvBaseline) + tr(" мс", " ms"))
-                    HStack {
-                        Text(tr("Пульс покоя", "Resting HR"))
-                        Spacer()
-                        TextField("\(Int(model.autoProfile.restingHR))", text: $restHR)
-                            .keyboardType(.numberPad).multilineTextAlignment(.trailing).frame(width: 70)
-                    }
-                    HStack {
-                        Text(tr("Макс. пульс", "Max HR"))
-                        Spacer()
-                        TextField("\(Int(model.autoProfile.maxHR))", text: $maxHR)
-                            .keyboardType(.numberPad).multilineTextAlignment(.trailing).frame(width: 70)
-                    }
-                    HStack {
-                        Text(tr("Пульс на пороге (LTHR)", "Threshold HR (LTHR)"))
-                        Spacer()
-                        TextField("\(Int(model.autoProfile.thresholdHR))", text: $lthr)
-                            .keyboardType(.numberPad).multilineTextAlignment(.trailing).frame(width: 70)
-                    }
-                    Button(tr("Применить", "Apply")) {
-                        model.overrideMaxHR = Double(maxHR) ?? 0
-                        model.overrideRestingHR = Double(restHR) ?? 0
-                        model.overrideLTHR = Double(lthr) ?? 0
-                        model.applyOverrides()
-                    }
-                } header: {
-                    Text(tr("Профиль", "Profile"))
                 } footer: {
-                    Text(tr("Значения берутся из Здоровья автоматически. Пустое поле — автоматическое значение. Если знаете свой максимальный пульс по тесту, впишите его: от него зависят зоны и VO2max. Пульс на пороге — средний пульс последних 20 минут 30-минутного забега в полную силу; по умолчанию 88% от максимального. От него зависит нагрузка (hrTSS).",
-                            "Values come from Apple Health automatically. Leave a field empty for the automatic value. If you know your max HR from a test, enter it: zones and VO2max depend on it. Threshold HR is your average heart rate over the last 20 minutes of a 30-minute all-out run; by default it is 88% of max. Training load (hrTSS) depends on it."))
-                }
-
-                CloudSyncSection()
-
-                AnalysisSyncSection()
-
-                Section(tr("Синхронизация", "Sync")) {
-                    Toggle(tr("Уведомлять при резерве ниже 25", "Notify when reserve drops below 25"), isOn: $model.lowAlert)
-                    Button(tr("Обновить сейчас", "Refresh now")) { Task { await model.refresh() } }
-                    if let t = model.lastSync { LabeledContent(tr("Последняя", "Last"), value: Fmt.time(t)) }
-                }
-
-                Section {
-                    let r = model.raw
-                    LabeledContent(tr("Пульс, замеров", "Heart rate slots"), value: "\(r?.heartRate.compactMap { $0 }.count ?? 0)")
-                    LabeledContent(tr("HRV, замеров за 8 дней", "HRV readings, 8 days"), value: "\(r?.hrv.count ?? 0)")
-                    LabeledContent(tr("HRV, дней за год", "HRV days, 1 year"), value: "\(model.history?.days.filter { $0.hrv != nil }.count ?? 0)")
-                    LabeledContent(tr("HRV из Здоровья при обновлении", "HRV from Health, last refresh"), value: "\(HRVStore.shared.lastFresh)")
-                    LabeledContent(tr("HRV сохранено на телефоне", "HRV saved on phone"), value: "\(HRVStore.shared.count)")
-                    LabeledContent(tr("Ночей со сном", "Nights with sleep"), value: "\(r?.sleepWindows.compactMap { $0 }.count ?? 0)")
-                    LabeledContent(tr("Пульс покоя, дней", "Resting HR days"), value: "\(r?.restingHR.compactMap { $0 }.count ?? 0)")
-                    LabeledContent(tr("Тренировок за год", "Workouts, 1 year"), value: "\(model.history?.workouts.count ?? 0)")
-                    LabeledContent(tr("VO2max Apple, замеров", "Apple VO2max readings"), value: "\(r?.vo2Apple.count ?? 0)")
-                } header: {
-                    Text(tr("Что пришло из Здоровья", "Data received from Health"))
-                } footer: {
-                    Text(tr("Если где-то 0, а в приложении «Здоровье» данные есть, откройте Здоровье → профиль → Приложения → Резерв и включите этот тип.",
-                            "If something is 0 while the Health app has data, open Health → profile → Apps → Rezerv and turn that type on."))
-                }
-
-                Section(tr("Как считается резерв", "How the reserve works")) {
-                    Text(tr("""
-                    Уровень от 5 до 100 пересчитывается каждые 5 минут.
-                    • Сон заряжает: глубокий 15 ед/ч, основной 10,5, REM 8,5. Скорость умножается на качество ночи (HRV и пульс во сне относительно вашей нормы) и замедляется у верхней границы.
-                    • Спокойное бодрствование (стресс ≤ 25) заряжает 2,5 ед/ч.
-                    • Любое бодрствование расходует 1,5 ед/ч, стресс добавляет 1–4 ед/ч.
-                    • Стресс 0–100 считается по пульсу выше пульса покоя (75%) и HRV ниже нормы (25%).
-                    • Движение и тренировки расходуют пропорционально нагрузке TRIMP (по Банистеру).
-                    Это собственная приближённая модель, а не алгоритм Garmin.
-                    """, """
-                    The level from 5 to 100 is recalculated every 5 minutes.
-                    • Sleep charges: deep 15 units/h, core 10.5, REM 8.5. The rate is multiplied by night quality (HRV and sleeping HR vs your baseline) and slows near the top.
-                    • Calm wakefulness (stress ≤ 25) charges 2.5 units/h.
-                    • Any wakefulness drains 1.5 units/h, stress adds 1–4 units/h.
-                    • Stress 0–100 comes from heart rate above resting (75%) and HRV below baseline (25%).
-                    • Movement and workouts drain in proportion to Banister TRIMP.
-                    This is our own approximate model, not Garmin's algorithm.
-                    """))
-                    .font(.footnote)
-                }
-
-                Section {
-                    Text(tr("Все расчёты выполняются на телефоне. Приложение только читает данные Здоровья и отправляет их лишь туда, куда вы сами настроили: на ваш сервер «Резерв Облако» или в ваш закрытый репозиторий GitHub.", "All calculations run on the phone. The app only reads Apple Health data and sends it only where you set it up yourself: your own Rezerv Cloud server or your private GitHub repository."))
-                        .font(.footnote).foregroundStyle(.secondary)
+                    Text(tr("Все расчёты выполняются на телефоне. Данные отправляются только туда, куда вы сами настроили.",
+                            "All calculations run on the phone. Data goes only where you set it up yourself."))
                 }
             }
             .navigationTitle(tr("Настройки", "Settings"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(tr("Готово", "Done")) { dismiss() } } }
-            .onAppear {
-                maxHR = model.overrideMaxHR > 0 ? "\(Int(model.overrideMaxHR))" : ""
-                restHR = model.overrideRestingHR > 0 ? "\(Int(model.overrideRestingHR))" : ""
-                lthr = model.overrideLTHR > 0 ? "\(Int(model.overrideLTHR))" : ""
+        }
+    }
+
+    private var statusSection: some View {
+        let cloudOn = CloudSync.isRegistered
+        let ok = model.lastSync != nil && (!cloudOn || CloudSync.lastSync != nil)
+        var parts: [String] = []
+        if let t = model.lastSync { parts.append(tr("Здоровье прочитано в ", "Health read at ") + Fmt.time(t)) }
+        else { parts.append(tr("Данные ещё не загружены", "No data loaded yet")) }
+        if cloudOn, let t = CloudSync.lastSync { parts.append(tr("в облако отправлено в ", "sent to the cloud at ") + Fmt.time(t)) }
+        return Section {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Circle().fill(ok ? Color.green : Color.orange).frame(width: 10, height: 10)
+                    Text(ok ? tr("Всё работает", "All good") : tr("Нужно обновить", "Needs a refresh")).font(.headline)
+                }
+                Text(parts.joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary)
+                Button {
+                    refreshing = true
+                    Task { await model.refresh(); refreshing = false }
+                } label: {
+                    HStack(spacing: 6) {
+                        if refreshing { ProgressView().controlSize(.small) }
+                        Text(tr("Обновить сейчас", "Refresh now")).fontWeight(.semibold)
+                    }
+                }
+                .buttonStyle(.bordered)
+                .disabled(refreshing)
+            }
+            .padding(.vertical, 4)
+        }
+    }
+
+    private func row(_ title: String, _ symbol: String, _ color: Color, value: String, valueColor: Color = .secondary) -> some View {
+        HStack {
+            SettingsLabel(title, symbol, color)
+            Spacer()
+            Text(value).foregroundStyle(valueColor)
+        }
+    }
+}
+
+/// Цветной квадратик со значком, как в Настройках iPhone
+struct SettingsIcon: View {
+    let symbol: String
+    let color: Color
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 14, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: 29, height: 29)
+            .background(color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+    }
+}
+
+struct SettingsLabel: View {
+    let title: String
+    let symbol: String
+    let color: Color
+    init(_ title: String, _ symbol: String, _ color: Color) { self.title = title; self.symbol = symbol; self.color = color }
+    var body: some View {
+        HStack(spacing: 12) {
+            SettingsIcon(symbol: symbol, color: color)
+            Text(title)
+        }
+    }
+}
+
+/// Профиль и пульс: значения из Здоровья + ручные поправки
+struct ProfileSettingsView: View {
+    @EnvironmentObject var model: AppModel
+    @State private var maxHR = ""
+    @State private var restHR = ""
+    @State private var lthr = ""
+    @State private var applied = false
+
+    var body: some View {
+        Form {
+            Section(tr("Из Здоровья", "From Apple Health")) {
+                LabeledContent(tr("Возраст", "Age"), value: "\(model.profile.age)")
+                LabeledContent(tr("Вес", "Weight"), value: Fmt.one(model.profile.weight) + tr(" кг", " kg"))
+                LabeledContent(tr("Норма HRV (30 дней)", "HRV baseline (30 days)"), value: Fmt.one(model.profile.hrvBaseline) + tr(" мс", " ms"))
+            }
+            Section {
+                field(tr("Пульс покоя", "Resting HR"), auto: model.autoProfile.restingHR, text: $restHR)
+                field(tr("Макс. пульс", "Max HR"), auto: model.autoProfile.maxHR, text: $maxHR)
+                field(tr("Пульс на пороге", "Threshold HR"), auto: model.autoProfile.thresholdHR, text: $lthr)
+                Button(applied ? tr("Применено", "Applied") : tr("Применить", "Apply")) {
+                    model.overrideMaxHR = Double(maxHR) ?? 0
+                    model.overrideRestingHR = Double(restHR) ?? 0
+                    model.overrideLTHR = Double(lthr) ?? 0
+                    model.applyOverrides()
+                    applied = true
+                }
+            } header: {
+                Text(tr("Пульс", "Heart rate"))
+            } footer: {
+                Text(tr("Оставьте поле пустым, и значение посчитается само. Если знаете макс. пульс по тесту, впишите его: от него зависят зоны и VO2max. Пульс на пороге — средний пульс последних 20 минут 30-минутного забега в полную силу; по умолчанию 88% от максимального.",
+                        "Leave a field empty for the automatic value. If you know your max HR from a test, enter it: zones and VO2max depend on it. Threshold HR is your average over the last 20 minutes of a 30-minute all-out run; by default it is 88% of max."))
             }
         }
+        .navigationTitle(tr("Профиль и пульс", "Profile and heart rate"))
+        .onAppear {
+            maxHR = model.overrideMaxHR > 0 ? "\(Int(model.overrideMaxHR))" : ""
+            restHR = model.overrideRestingHR > 0 ? "\(Int(model.overrideRestingHR))" : ""
+            lthr = model.overrideLTHR > 0 ? "\(Int(model.overrideLTHR))" : ""
+        }
+    }
+
+    private func field(_ title: String, auto: Double, text: Binding<String>) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            TextField(tr("авто ", "auto ") + "\(Int(auto))", text: text)
+                .keyboardType(.numberPad).multilineTextAlignment(.trailing).frame(width: 90)
+                .onChange(of: text.wrappedValue) { _, _ in applied = false }
+        }
+    }
+}
+
+/// Что пришло из Здоровья — для проверки, если что-то не так
+struct HealthDataView: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        let r = model.raw
+        Form {
+            Section {
+                LabeledContent(tr("Пульс, замеров", "Heart rate slots"), value: "\(r?.heartRate.compactMap { $0 }.count ?? 0)")
+                LabeledContent(tr("Пульс покоя, дней", "Resting HR days"), value: "\(r?.restingHR.compactMap { $0 }.count ?? 0)")
+                LabeledContent(tr("Ночей со сном", "Nights with sleep"), value: "\(r?.sleepWindows.compactMap { $0 }.count ?? 0)")
+                LabeledContent(tr("Тренировок за год", "Workouts, 1 year"), value: "\(model.history?.workouts.count ?? 0)")
+                LabeledContent(tr("VO2max Apple, замеров", "Apple VO2max readings"), value: "\(r?.vo2Apple.count ?? 0)")
+            } footer: {
+                Text(tr("Если где-то 0, а в приложении «Здоровье» данные есть, откройте Здоровье → профиль → Приложения → Резерв и включите этот тип.",
+                        "If something is 0 while the Health app has data, open Health → profile → Apps → Rezerv and turn that type on."))
+            }
+            Section("HRV") {
+                LabeledContent(tr("Замеров за 8 дней", "Readings, 8 days"), value: "\(r?.hrv.count ?? 0)")
+                LabeledContent(tr("Дней за год", "Days, 1 year"), value: "\(model.history?.days.filter { $0.hrv != nil }.count ?? 0)")
+                LabeledContent(tr("Из Здоровья при обновлении", "From Health, last refresh"), value: "\(HRVStore.shared.lastFresh)")
+                LabeledContent(tr("Сохранено на телефоне", "Saved on phone"), value: "\(HRVStore.shared.count)")
+            }
+            if let t = model.lastSync {
+                Section { LabeledContent(tr("Последнее обновление", "Last refresh"), value: Fmt.time(t)) }
+            }
+        }
+        .navigationTitle(tr("Данные из Здоровья", "Health data"))
+    }
+}
+
+struct HowReserveView: View {
+    var body: some View {
+        Form {
+            Section {
+                Text(tr("""
+                Уровень от 5 до 100 пересчитывается каждые 5 минут.
+
+                • Сон заряжает: глубокий 15 ед/ч, основной 10,5, REM 8,5. Скорость умножается на качество ночи (HRV и пульс во сне относительно вашей нормы) и замедляется у верхней границы.
+                • Спокойное бодрствование (стресс ≤ 25) заряжает 2,5 ед/ч.
+                • Любое бодрствование расходует 1,5 ед/ч, стресс добавляет 1–4 ед/ч.
+                • Стресс 0–100 считается по пульсу выше пульса покоя (75%) и HRV ниже нормы (25%).
+                • Движение и тренировки расходуют пропорционально нагрузке TRIMP (по Банистеру).
+
+                Это собственная приближённая модель, а не алгоритм Garmin.
+                """, """
+                The level from 5 to 100 is recalculated every 5 minutes.
+
+                • Sleep charges: deep 15 units/h, core 10.5, REM 8.5. The rate is multiplied by night quality (HRV and sleeping HR vs your baseline) and slows near the top.
+                • Calm wakefulness (stress ≤ 25) charges 2.5 units/h.
+                • Any wakefulness drains 1.5 units/h, stress adds 1–4 units/h.
+                • Stress 0–100 comes from heart rate above resting (75%) and HRV below baseline (25%).
+                • Movement and workouts drain in proportion to Banister TRIMP.
+
+                This is our own approximate model, not Garmin's algorithm.
+                """))
+                .font(.subheadline)
+            }
+        }
+        .navigationTitle(tr("Как считается резерв", "How the reserve works"))
     }
 }
 

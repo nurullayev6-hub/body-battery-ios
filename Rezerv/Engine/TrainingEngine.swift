@@ -81,6 +81,17 @@ struct ReadinessPart: Identifiable {
     var note: String
 }
 
+struct ReadinessSnapshot {
+    var readiness: Readiness?
+    var sleepMin: Double?
+    var debt7: Double
+    var rhr: Double?
+    var rhrBase: Double?
+    var tsb: Double
+    var acwr: Double?
+    var onsetSD: Double?
+}
+
 struct Readiness {
     var score: Int
     var parts: [ReadinessPart]
@@ -365,6 +376,28 @@ enum TrainingEngine {
         var base: [Double] = []
         for d in days[max(0, i - 60)..<i] { if let v = get(d) { base.append(v) } }
         return (get(days[i])!, base)
+    }
+
+    /// Готовность и её входные данные на выбранный день (для просмотра прошлых дней)
+    static func snapshot(at date: Date, days: [DailyHealth], pmc: [DayLoad]) -> ReadinessSnapshot? {
+        let cal = Calendar.current
+        let d0 = cal.startOfDay(for: date)
+        let slice = days.filter { cal.startOfDay(for: $0.date) <= d0 }
+        guard let lastDay = slice.last, cal.dateComponents([.day], from: cal.startOfDay(for: lastDay.date), to: d0).day ?? 99 <= 1 else { return nil }
+        let pm = pmc.filter { cal.startOfDay(for: $0.date) <= d0 }
+        let tsb = pm.last?.tsb ?? 0
+        let loads = pm.map(\.load)
+        let acute = mean(Array(loads.suffix(7))), chronic = mean(Array(loads.suffix(28)))
+        let acwr: Double? = chronic >= 5 ? acute / chronic : nil
+        let sl7 = slice.suffix(7).compactMap(\.sleepMin)
+        let debt7 = sl7.isEmpty ? 0 : mean(sl7.map { max(0, sleepNeed - $0) }) * 7
+        let onsets = slice.suffix(14).compactMap(\.sleepOnset)
+        let onsetSD = onsets.count >= 5 ? stats(onsets)?.sd : nil
+        let rhrBase = slice.dropLast().suffix(60).compactMap(\.rhr)
+        return ReadinessSnapshot(readiness: readiness(days: slice, tsb: tsb, acwr: acwr, debt7: debt7),
+                                 sleepMin: lastDay.sleepMin, debt7: debt7,
+                                 rhr: lastDay.rhr, rhrBase: rhrBase.count >= 10 ? mean(rhrBase) : nil,
+                                 tsb: tsb, acwr: acwr, onsetSD: onsetSD)
     }
 
     static func readiness(days: [DailyHealth], tsb: Double, acwr: Double?, debt7: Double) -> Readiness? {

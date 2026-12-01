@@ -142,10 +142,90 @@ struct LevelRing: View {
 }
 
 /// Выбор дня недели (1…7): мини-столбик диапазона резерва за день, день недели и число
+struct DayStripBottom: PreferenceKey {
+    static var defaultValue: CGFloat = .infinity
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
+/// Тонкая строка сверху с выбранной датой, когда лента дней уехала за экран
+struct DayMiniHeader: ViewModifier {
+    @EnvironmentObject var model: AppModel
+    var extra: String?
+    @State private var shown = false
+
+    func body(content: Content) -> some View {
+        content
+            .coordinateSpace(name: "dayscroll")
+            .onPreferenceChange(DayStripBottom.self) { y in
+                let c = y < 0
+                if c != shown { withAnimation(.easeInOut(duration: 0.2)) { shown = c } }
+            }
+            .overlay(alignment: .top) {
+                if shown {
+                    Text(label)
+                        .font(.caption.weight(.medium)).monospacedDigit().lineLimit(1)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                        .background(.bar)
+                        .overlay(alignment: .bottom) { Divider() }
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
+            }
+    }
+
+    private var label: String {
+        let k = model.selectedDay
+        let d = model.dayDate(k)
+        let date = (k == 7 ? tr("Сегодня", "Today") : Fmt.dayShort(d)) + ", " + d.formatted(.dateTime.day().month(.abbreviated).locale(Fmt.loc))
+        guard let extra, !extra.isEmpty else { return date }
+        return date + " · " + extra
+    }
+}
+
+extension View {
+    func dayMiniHeader(_ extra: String?) -> some View { modifier(DayMiniHeader(extra: extra)) }
+}
+
 struct DayStrip: View {
     @EnvironmentObject var model: AppModel
+    /// Компактная лента: только день недели и число, для экранов Сон/Пульс/HRV/Готовность
+    var compact = false
 
     var body: some View {
+        Group { if compact { compactBody } else { fullBody } }
+            .background(GeometryReader { g in
+                Color.clear.preference(key: DayStripBottom.self, value: g.frame(in: .named("dayscroll")).maxY)
+            })
+    }
+
+    private var compactBody: some View {
+        HStack(spacing: 2) {
+            ForEach(1...7, id: \.self) { k in
+                let d = model.dayDate(k)
+                let sel = model.selectedDay == k
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) { model.selectedDay = k }
+                } label: {
+                    VStack(spacing: 1) {
+                        Text(k == 7 ? tr("Сег", "Tod") : Fmt.dayShort(d)).font(.system(size: 10))
+                            .foregroundStyle(sel ? Color.white.opacity(0.9) : .secondary)
+                        Text(Fmt.dayNum(d)).font(.footnote.weight(.semibold)).monospacedDigit()
+                            .foregroundStyle(sel ? Color.white : .primary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 5)
+                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(sel ? Palette.accent : Color.clear))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(4)
+        .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(Color(.secondarySystemGroupedBackground)))
+    }
+
+    private var fullBody: some View {
         HStack(spacing: 4) {
             ForEach(1...7, id: \.self) { k in
                 let d = model.dayDate(k)

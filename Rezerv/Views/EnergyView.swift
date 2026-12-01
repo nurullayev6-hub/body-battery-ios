@@ -25,6 +25,7 @@ struct EnergyView: View {
                 .padding(.horizontal, 16)
                 .padding(.bottom, 24)
             }
+            .dayMiniHeader(model.summary(day: model.selectedDay).map { tr("резерв ", "reserve ") + "\(Int($0.current.rounded()))" })
             .background(Color(.systemGroupedBackground))
             .navigationTitle(tr("Резерв", "Reserve"))
             .toolbar { SettingsButton() }

@@ -7,7 +7,7 @@ struct SleepView: View {
     var body: some View {
             ScrollView {
                 VStack(spacing: 16) {
-                    DayStrip()
+                    DayStrip(compact: true)
                     if let n = model.night(endingOn: model.selectedDay) {
                         score(n)
                         hypnogram(n)
@@ -23,6 +23,7 @@ struct SleepView: View {
                 .padding(.horizontal, 16)
                 .padding(.bottom, 24)
             }
+            .dayMiniHeader(model.night(endingOn: model.selectedDay).map { Fmt.hm($0.asleep) + tr(" · оценка ", " · score ") + "\($0.score)" })
             .background(Color(.systemGroupedBackground))
             .navigationTitle(tr("Сон", "Sleep"))
             .toolbar { SettingsButton() }

@@ -62,6 +62,10 @@ final class AppModel: ObservableObject {
     @Published var lowAlert = (UserDefaults.standard.object(forKey: "lowAlert") as? Bool) ?? true {
         didSet { UserDefaults.standard.set(lowAlert, forKey: "lowAlert") }
     }
+    /// Порог уведомления о низком резерве, выбирает пользователь (10–60)
+    @Published var lowAlertLevel = (UserDefaults.standard.object(forKey: "lowAlertLevel") as? Int) ?? 25 {
+        didSet { UserDefaults.standard.set(lowAlertLevel, forKey: "lowAlertLevel") }
+    }
 
     private let cache = WorkoutCache()
     private let loadCache = LoadCache()
@@ -152,6 +156,9 @@ final class AppModel: ObservableObject {
 
     /// Дополняет последние дни истории данными недели (если долгая выборка что-то не вернула):
     /// HRV за ночь или за день, пульс покоя и сон. Так «Сегодня» и «Сон» показывают одно и то же.
+    /// История, дополненная данными недели — для готовности за прошлые дни
+    var patchedHistory: TrainingHistory? { history.map(patched) }
+
     private func patched(_ h: TrainingHistory) -> TrainingHistory {
         guard let raw else { return h }
         var h = h
@@ -212,7 +219,7 @@ final class AppModel: ObservableObject {
     }
 
     private func notifyIfLow() {
-        guard lowAlert, let l = currentLevel, l < 25 else { return }
+        guard lowAlert, let l = currentLevel, l < Double(lowAlertLevel) else { return }
         let key = "lowAlertDay"
         let today = Calendar.current.startOfDay(for: Date()).timeIntervalSince1970
         guard UserDefaults.standard.double(forKey: key) != today else { return }
