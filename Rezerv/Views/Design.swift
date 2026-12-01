@@ -14,6 +14,7 @@ enum Palette {
     static let activity = Color(red: 0.93, green: 0.35, blue: 0.52)
     static let nodata = Color.gray.opacity(0.35)
     static let heart = Color(red: 0.90, green: 0.25, blue: 0.30)
+    static let pace = Color(red: 0.20, green: 0.62, blue: 0.95)
 
     static func level(_ v: Double) -> Color {
         v >= 76 ? Color(red: 0.13, green: 0.60, blue: 0.45)

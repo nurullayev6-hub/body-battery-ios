@@ -243,7 +243,7 @@ struct WorkoutDetail: View {
         switch s { case .hr: return tr("Пульс", "HR"); case .pace: return tr("Темп", "Pace"); case .ele: return tr("Высота", "Elevation") }
     }
     private func color(_ s: Series) -> Color {
-        switch s { case .hr: return Palette.heart; case .pace: return Palette.accent; case .ele: return Palette.awake }
+        switch s { case .hr: return Palette.heart; case .pace: return Palette.pace; case .ele: return Color.gray }
     }
     private var available: [Series] {
         var r: [Series] = [.hr]
@@ -258,13 +258,16 @@ struct WorkoutDetail: View {
         return a.stream.indices.compactMap { i -> Pt? in
             let p = a.stream[i]
             guard w.contains(p.t), inPicked(p.t) else { return nil }
+            // сглаживаем скользящим средним, чтобы линии не дёргались от минуты к минуте
             var pace: Double? = nil
             if a.run {
-                let lo = max(0, i - 1), hi = min(a.stream.count - 1, i + 1)
+                let lo = max(0, i - 2), hi = min(a.stream.count - 1, i + 2)
                 let sp = mean(a.stream[lo...hi].map(\.speed))
                 if sp > 1.2 { pace = 1000 / sp }
             }
-            return Pt(t: p.t, hr: p.hr, pace: pace, ele: p.ele)
+            let hl = max(0, i - 1), hh = min(a.stream.count - 1, i + 1)
+            let hrs = a.stream[hl...hh].compactMap(\.hr)
+            return Pt(t: p.t, hr: p.hr == nil || hrs.isEmpty ? nil : mean(hrs), pace: pace, ele: p.ele)
         }
     }
 
@@ -292,10 +295,21 @@ struct WorkoutDetail: View {
             let v = pts.compactMap { value(s, $0) }
             if let lo = v.min(), let hi = v.max() { range[s] = (lo, max(hi, lo + (s == .ele ? 10 : 1))) }
         }
+        // пульс сверху, темп снизу — у каждого своя полоса, чтобы линии не путались; высота — фон
+        let both = series.contains(.hr) && series.contains(.pace)
+        func band(_ s: Series) -> (Double, Double) {
+            switch s {
+            case .ele: return (0, 0.85)
+            case .hr: return both ? (0.56, 1) : (0.08, 1)
+            case .pace: return both ? (0.06, 0.46) : (0.08, 1)
+            }
+        }
         func norm(_ s: Series, _ v: Double) -> Double {
             guard let r = range[s] else { return 0 }
-            let x = (v - r.0) / (r.1 - r.0)
-            return s == .pace ? 1 - x : x
+            var x = (v - r.0) / (r.1 - r.0)
+            if s == .pace { x = 1 - x }
+            let b = band(s)
+            return b.0 + x * (b.1 - b.0)
         }
         let selPt = sel.flatMap { m in pts.min { abs($0.t - m) < abs($1.t - m) } }
         let w = window
@@ -309,12 +323,13 @@ struct WorkoutDetail: View {
                         }
                     } label: {
                         HStack(spacing: 5) {
-                            Circle().fill(on ? Color.white : color(s)).frame(width: 7, height: 7)
-                            Text(name(s)).font(.caption.weight(.semibold))
+                            Circle().fill(on ? color(s) : Color.secondary.opacity(0.4)).frame(width: 8, height: 8)
+                            Text(name(s)).font(.caption.weight(.medium))
                         }
-                        .padding(.horizontal, 10).padding(.vertical, 6)
-                        .background(Capsule().fill(on ? color(s) : Color.primary.opacity(0.06)))
-                        .foregroundStyle(on ? Color.white : Color.primary)
+                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .background(Capsule().fill(on ? color(s).opacity(0.14) : Color.clear))
+                        .overlay(Capsule().stroke(on ? Color.clear : Color.secondary.opacity(0.3), lineWidth: 1))
+                        .foregroundStyle(on ? Color.primary : Color.secondary)
                     }
                     .buttonStyle(.plain)
                 }
@@ -339,36 +354,41 @@ struct WorkoutDetail: View {
                     ForEach(pts.filter { $0.ele != nil }, id: \.t) { p in
                         AreaMark(x: .value("Мин", p.t), y: .value("Знач", norm(.ele, p.ele!)),
                                  series: .value("Ряд", "e\(segment(p.t))"), stacking: .unstacked)
-                            .foregroundStyle(Palette.awake.opacity(0.22))
-                            .interpolationMethod(.monotone)
+                            .foregroundStyle(Color.gray.opacity(0.10))
+                            .interpolationMethod(.catmullRom)
+                        LineMark(x: .value("Мин", p.t), y: .value("Знач", norm(.ele, p.ele!)),
+                                 series: .value("Ряд", "el\(segment(p.t))"))
+                            .foregroundStyle(Color.gray.opacity(0.3))
+                            .lineStyle(StrokeStyle(lineWidth: 1))
+                            .interpolationMethod(.catmullRom)
                     }
                 }
-                ForEach(series, id: \.self) { s in
+                ForEach(series.filter { $0 != .ele }, id: \.self) { s in
                     ForEach(pts.filter { value(s, $0) != nil }, id: \.t) { p in
                         LineMark(x: .value("Мин", p.t), y: .value("Знач", norm(s, value(s, p)!)),
                                  series: .value("Ряд", "\(s)\(segment(p.t))"))
                             .foregroundStyle(color(s))
-                            .lineStyle(StrokeStyle(lineWidth: 2))
-                            .interpolationMethod(.monotone)
+                            .lineStyle(StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
+                            .interpolationMethod(.catmullRom)
                     }
                 }
                 if let p = selPt {
                     RuleMark(x: .value("Выбор", p.t)).foregroundStyle(Color.secondary.opacity(0.4))
                     ForEach(series, id: \.self) { s in
                         if let v = value(s, p) {
-                            PointMark(x: .value("Мин", p.t), y: .value("Знач", norm(s, v))).foregroundStyle(color(s)).symbolSize(50)
+                            PointMark(x: .value("Мин", p.t), y: .value("Знач", norm(s, v))).foregroundStyle(color(s)).symbolSize(s == .ele ? 30 : 60)
                         }
                     }
                 }
             }
             .chartXScale(domain: w.lowerBound...w.upperBound)
-            .chartYScale(domain: -0.05...1.05)
+            .chartYScale(domain: -0.02...1.04)
             .chartYAxis(.hidden)
             .chartXSelection(value: $sel)
             .chartXAxisLabel(position: .bottom) { Text(tr("минуты", "minutes")) }
             .frame(height: 220)
-            Text(tr("Каждая линия в своём масштабе. Темп: выше — быстрее. Нажмите на название, чтобы скрыть или показать линию.",
-                    "Each line has its own scale. Pace: higher is faster. Tap a name to hide or show a line."))
+            Text(tr("Пульс — верхняя линия, темп — нижняя (выше — быстрее), высота — серый фон. Нажмите на название, чтобы скрыть линию.",
+                    "Heart rate on top, pace below (higher is faster), elevation as the gray background. Tap a name to hide a line."))
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
