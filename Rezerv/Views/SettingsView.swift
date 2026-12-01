@@ -31,7 +31,17 @@ struct SettingsView: View {
                         .pickerStyle(.segmented)
                     }
                     Toggle(isOn: $model.lowAlert) {
-                        SettingsLabel(tr("Предупредить, если резерв ниже 25", "Alert when reserve drops below 25"), "bell.fill", .red)
+                        SettingsLabel(tr("Предупреждать о низком резерве", "Low reserve alert"), "bell.fill", .red)
+                    }
+                    if model.lowAlert {
+                        Stepper(value: $model.lowAlertLevel, in: 10...60, step: 5) {
+                            HStack {
+                                Text(tr("Когда резерв ниже", "When reserve is below"))
+                                Spacer()
+                                Text("\(model.lowAlertLevel)").fontWeight(.semibold).monospacedDigit()
+                            }
+                        }
+                        .padding(.leading, 41)
                     }
                 }
 
