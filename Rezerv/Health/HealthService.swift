@@ -319,7 +319,7 @@ final class HealthService {
             let k = dayIndex(s.date.addingTimeInterval(3 * 3600))
             guard k >= 0 && k < n else { continue }
             if let sp = nightSpan[k], s.date >= sp.0, s.date <= sp.1 { hrvNight[k, default: []].append(v) }
-            let kd = dayIndex(s.startDate)
+            let kd = dayIndex(s.date)
             if kd >= 0 && kd < n { hrvDay[kd, default: []].append(v) }
         }
         for k in 0..<n {
