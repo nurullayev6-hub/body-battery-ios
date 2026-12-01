@@ -33,19 +33,36 @@ struct EnergyView: View {
 
     private func header(_ s: DaySummary) -> some View {
         Card {
-            VStack(spacing: 14) {
-                LevelRing(level: s.current, size: 190)
-                    .frame(maxWidth: .infinity)
-                Text(model.selectedDay == 7 ? tr("Сейчас", "Now") : tr("Конец дня, ", "End of day, ") + Fmt.dayLong(model.dayDate(model.selectedDay)))
-                    .font(.caption).foregroundStyle(.secondary)
-                HStack {
-                    Stat(label: tr("Максимум", "High"), value: "\(Int(s.high.rounded()))")
-                    Stat(label: tr("Минимум", "Low"), value: "\(Int(s.low.rounded()))")
-                    Stat(label: tr("Заряд", "Charged"), value: Fmt.signed(s.charged), color: Palette.rest)
-                    Stat(label: tr("Расход", "Drained"), value: Fmt.signed(s.drained), color: Palette.high)
+            HStack(alignment: .center, spacing: 18) {
+                BatteryGauge(level: s.current).frame(width: 82, height: 140)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(model.selectedDay == 7 ? tr("Сейчас", "Now") : tr("Конец дня, ", "End of day, ") + Fmt.dayLong(model.dayDate(model.selectedDay)))
+                        .font(.subheadline).foregroundStyle(.secondary)
+                    Text("\(Int(s.current.rounded()))")
+                        .font(.system(size: 64, weight: .bold, design: .rounded)).monospacedDigit()
+                        .foregroundStyle(Palette.level(s.current))
+                        .contentTransition(.numericText())
+                    Text(levelWord(s.current)).font(.headline)
                 }
+                Spacer(minLength: 0)
+            }
+            HStack(spacing: 8) {
+                pill(tr("Максимум", "High"), "\(Int(s.high.rounded()))", .primary)
+                pill(tr("Минимум", "Low"), "\(Int(s.low.rounded()))", .primary)
+                pill(tr("Заряд", "Charged"), Fmt.signed(s.charged), Palette.rest)
+                pill(tr("Расход", "Drained"), Fmt.signed(s.drained), Palette.high)
             }
         }
+    }
+
+    private func pill(_ label: String, _ value: String, _ c: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+            Text(value).font(.headline.weight(.bold)).monospacedDigit().foregroundStyle(c)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.05)))
     }
 
     private func balance(_ s: DaySummary) -> some View {
@@ -125,7 +142,7 @@ struct EnergyView: View {
                 ForEach(wos) { w in
                     let drain = s.points.filter { $0.m >= w.start && $0.m < w.end + EnergyConfig.postWorkoutMin }
                         .reduce(0) { $0 + $1.parts.activity }
-                    eventRow(icon: w.symbol, color: Palette.activity, title: w.type,
+                    eventRow(icon: w.symbol, color: SportIcon.color(w.symbol), title: w.type,
                              detail: "\(Fmt.time(w.startDate)), \(Fmt.hm(w.duration))", delta: drain)
                 }
                 if night == nil && wos.isEmpty {

@@ -1,5 +1,6 @@
 import SwiftUI
 import Charts
+import MapKit
 
 struct WorkoutsView: View {
     @EnvironmentObject var model: AppModel
@@ -36,8 +37,7 @@ struct WorkoutRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: w.symbol).foregroundStyle(.white).frame(width: 38, height: 38)
-                .background(Circle().fill(Palette.activity))
+            SportIcon(symbol: w.symbol, size: 40)
             VStack(alignment: .leading, spacing: 2) {
                 Text(w.type).font(.headline)
                 Text(w.startDate.formatted(.dateTime.weekday(.abbreviated).day().month().hour().minute().locale(Fmt.loc)))
@@ -46,7 +46,15 @@ struct WorkoutRow: View {
             Spacer()
             VStack(alignment: .trailing, spacing: 2) {
                 if a.dist > 300 { Text("\(Fmt.one(a.dist / 1000)) " + tr("км", "km")).font(.subheadline.weight(.semibold)) }
-                Text(Fmt.hm(a.dur)).font(.caption).foregroundStyle(.secondary)
+                HStack(spacing: 4) {
+                    Text(Fmt.hm(a.dur)).foregroundStyle(.secondary)
+                    if a.avgHR > 0 {
+                        Text("·").foregroundStyle(.secondary)
+                        Image(systemName: "heart.fill").font(.system(size: 9)).foregroundStyle(Palette.heart)
+                        Text("\(a.avgHR)").foregroundStyle(Palette.heart)
+                    }
+                }
+                .font(.caption).monospacedDigit()
             }
         }
     }
@@ -57,8 +65,12 @@ struct WorkoutDetail: View {
     var workout: WorkoutRecord
     var a: WorkoutAnalysis
     @State private var picked: Set<Double> = []
-    @State private var hrSel: Int?
-    @State private var paceSel: Int?
+    @State private var sel: Int?
+    @State private var shown: Set<Series> = [.hr, .pace, .ele]
+    @State private var bigMap = false
+    @State private var compact = false
+
+    enum Series: CaseIterable { case hr, pace, ele }
 
     /// Выбранные отрезки, по порядку
     private var chosen: [Split] { a.splits.filter { picked.contains($0.km) } }
@@ -73,13 +85,65 @@ struct WorkoutDetail: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
+                summaryCard
+                    .background(GeometryReader { g in
+                        Color.clear.preference(key: TopCardBottom.self, value: g.frame(in: .named("wscroll")).maxY)
+                    })
+                if a.route.count > 1 { routeMap }
+                if !chosen.isEmpty { pickedSummary }
+                combinedChart
+                if a.run { splits }
+                zones
+            }
+            .padding(16)
+        }
+        .coordinateSpace(name: "wscroll")
+        .onPreferenceChange(TopCardBottom.self) { y in
+            let c = y < 0
+            if c != compact { withAnimation(.easeInOut(duration: 0.2)) { compact = c } }
+        }
+        .overlay(alignment: .top) { if compact { miniHeader.transition(.move(edge: .top).combined(with: .opacity)) } }
+        .background(Color(.systemGroupedBackground))
+        .navigationTitle(workout.type)
+        .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $bigMap) {
+            NavigationStack {
+                RouteMap(route: a.route, highlight: highlightSegments, marker: markerCoord, interactive: true)
+                    .ignoresSafeArea(edges: .bottom)
+                    .navigationTitle(tr("Маршрут", "Route"))
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar { Button(tr("Готово", "Done")) { bigMap = false } }
+            }
+        }
+    }
+
+    /// Короткая строка сверху, когда главная карточка уехала за экран
+    private var miniHeader: some View {
+        var parts = [workout.startDate.formatted(.dateTime.weekday(.abbreviated).day().month().locale(Fmt.loc))]
+        if a.dist > 300 { parts.append(Fmt.two(a.dist / 1000) + tr(" км", " km")) }
+        if let p = a.pace { parts.append(Fmt.pace(p) + tr(" /км", " /km")) }
+        else if let v = a.speedKmh { parts.append(Fmt.one(v) + tr(" км/ч", " km/h")) }
+        else { parts.append(Fmt.clock(a.seconds / 60)) }
+        return HStack(spacing: 0) {
+            Text(parts.joined(separator: " · ")).foregroundStyle(.secondary)
+            Text(" · ").foregroundStyle(.secondary)
+            Text("♥ \(a.avgHR)").foregroundStyle(Palette.heart)
+        }
+        .font(.caption.weight(.medium)).monospacedDigit().lineLimit(1)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 6)
+        .background(.bar)
+        .overlay(alignment: .bottom) { Divider() }
+    }
+
+    private var summaryCard: some View {
                 Card {
                     VStack(alignment: .leading, spacing: 14) {
                         Text(workout.startDate.formatted(.dateTime.weekday(.wide).day().month(.wide).hour().minute().locale(Fmt.loc)))
                             .font(.caption).foregroundStyle(.secondary)
                         Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 14) {
                             GridRow {
-                                Stat(label: tr("Время", "Time"), value: Fmt.clock(Double(a.dur)))
+                                Stat(label: tr("Время", "Time"), value: Fmt.clock(a.seconds / 60))
                                 if a.dist > 300 { Stat(label: tr("Дистанция", "Distance"), value: Fmt.one(a.dist / 1000), unit: tr("км", "km")) }
                                 else { Stat(label: tr("Калории", "Calories"), value: "\(Int(a.kcal.rounded()))", unit: tr("ккал", "kcal")) }
                             }
@@ -102,40 +166,60 @@ struct WorkoutDetail: View {
                         }
                     }
                 }
-                if !chosen.isEmpty { pickedSummary }
-                hrChart
-                if a.run { paceChart; splits }
-                zones
-            }
-            .padding(16)
+    }
+
+    // MARK: Карта
+
+    /// Минута, выбранная пальцем на любом из графиков
+    private var touchedMinute: Int? { sel }
+
+    /// Куски маршрута внутри выбранных отрезков
+    private var highlightSegments: [[CLLocationCoordinate2D]] {
+        chosen.map { sp in
+            a.route.filter { $0.t >= Double(sp.from * 60) && $0.t <= Double(sp.to * 60) }
+                .map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
+        }.filter { $0.count > 1 }
+    }
+
+    private var markerCoord: CLLocationCoordinate2D? {
+        guard let m = touchedMinute else { return nil }
+        let t = Double(m * 60) + 30
+        guard let p = a.route.min(by: { abs($0.t - t) < abs($1.t - t) }) else { return nil }
+        return CLLocationCoordinate2D(latitude: p.lat, longitude: p.lon)
+    }
+
+    private var routeMap: some View {
+        Card(title: tr("Маршрут", "Route")) {
+            RouteMap(route: a.route, highlight: highlightSegments, marker: markerCoord, interactive: false)
+                .frame(height: 210)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .contentShape(Rectangle())
+                .onTapGesture { bigMap = true }
         }
-        .background(Color(.systemGroupedBackground))
-        .navigationTitle(workout.type)
-        .navigationBarTitleDisplayMode(.inline)
     }
 
     private func clock(_ t: Int) -> String { String(format: "%d:%02d", t / 60, t % 60) }
 
     /// Сводка по выбранным отрезкам
     private var pickedSummary: some View {
-        let mins = chosen.reduce(0) { $0 + ($1.to - $1.from) }
+        let secs = chosen.reduce(0.0) { $0 + $1.seconds }
         let meters = chosen.reduce(0.0) { $0 + $1.meters }
         let pts = a.stream.filter { inPicked($0.t) }
         let hr = pts.compactMap(\.hr)
         let cad = pts.map(\.cadence).filter { $0 > 0 }
         let gain = chosen.compactMap(\.elevGain)
-        let flat = chosen.compactMap { s in s.gap.map { s.meters * s.sec / $0 } }.reduce(0, +)
+        let gapSecs = chosen.reduce(0.0) { $0 + ($1.gap ?? $1.sec) * $1.meters / 1000 }
         let names = chosen.map { $0.partial ? Fmt.one($0.km) : "\(Int($0.km))" }.joined(separator: ", ")
         return Card(title: tr("Выбрано отрезков: \(chosen.count)", "Splits selected: \(chosen.count)"), subtitle: tr("Км ", "Km ") + names) {
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 12) {
                 GridRow {
-                    Stat(label: tr("Время", "Time"), value: Fmt.clock(Double(mins)))
+                    Stat(label: tr("Время", "Time"), value: Fmt.clock(secs / 60))
                     Stat(label: tr("Дистанция", "Distance"), value: Fmt.two(meters / 1000), unit: tr("км", "km"))
-                    Stat(label: tr("Темп", "Pace"), value: meters > 0 ? Fmt.pace(Double(mins) * 60 * 1000 / meters) : "—", unit: tr("/км", "/km"))
+                    Stat(label: tr("Темп", "Pace"), value: meters > 0 ? Fmt.pace(secs * 1000 / meters) : "—", unit: tr("/км", "/km"))
                 }
                 GridRow {
                     Stat(label: tr("Пульс", "HR"), value: hr.isEmpty ? "—" : "\(Int(mean(hr).rounded()))", unit: tr("уд/мин", "bpm"), color: Palette.heart)
-                    Stat(label: tr("Т/у", "GAP"), value: flat > 0 ? Fmt.pace(Double(mins) * 60 * 1000 / flat) : "—", unit: tr("/км", "/km"))
+                    Stat(label: tr("Т/у", "GAP"), value: meters > 0 ? Fmt.pace(gapSecs * 1000 / meters) : "—", unit: tr("/км", "/km"))
                     Stat(label: tr("Каденс", "Cadence"), value: cad.isEmpty ? "—" : "\(Int(mean(cad).rounded()))")
                 }
             }
@@ -148,106 +232,164 @@ struct WorkoutDetail: View {
         }
     }
 
-    /// Полосы выбранных отрезков на графиках
-    @ChartContentBuilder private var bands: some ChartContent {
-        ForEach(chosen) { s in
-            RectangleMark(xStart: .value("с", s.from), xEnd: .value("по", s.to))
-                .foregroundStyle(Palette.accent.opacity(0.10))
-        }
-    }
-
-    private func header(_ value: String, _ unit: String, _ t: Int?, _ color: Color, hint: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            if let t {
-                Text(value).font(.title3.weight(.semibold)).monospacedDigit().foregroundStyle(color)
-                Text(unit).font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                Text(tr("минута ", "minute ") + clock(t) + distanceAt(t)).font(.caption).foregroundStyle(.secondary)
-            } else {
-                Text(hint).font(.caption).foregroundStyle(.secondary)
-            }
-        }
-    }
-
     private func distanceAt(_ t: Int) -> String {
         guard a.dist > 300, t < a.stream.count else { return "" }
         return " · " + Fmt.two(a.stream[t].distance / 1000) + tr(" км", " km")
     }
 
-    private var hint: String {
-        chosen.isEmpty ? tr("Нажмите и ведите пальцем по графику. Нажмите на отрезки ниже, чтобы выделить их.", "Touch and drag on the chart. Tap splits below to highlight them.")
-                       : tr("Показаны выбранные отрезки", "Showing the selected splits")
+    // MARK: Общий график: пульс, темп, высота
+
+    private struct Pt { var t: Int; var hr: Double?; var pace: Double?; var ele: Double? }
+
+    private func name(_ s: Series) -> String {
+        switch s { case .hr: return tr("Пульс", "HR"); case .pace: return tr("Темп", "Pace"); case .ele: return tr("Высота", "Elevation") }
+    }
+    private func color(_ s: Series) -> Color {
+        switch s { case .hr: return Palette.heart; case .pace: return Palette.pace; case .ele: return Color.gray }
+    }
+    private var available: [Series] {
+        var r: [Series] = [.hr]
+        if a.run { r.append(.pace) }
+        if a.stream.contains(where: { $0.ele != nil }) { r.append(.ele) }
+        return r
     }
 
-    private var hrChart: some View {
+    /// Поминутные точки в окне; при выбранных отрезках — только внутри них
+    private var points: [Pt] {
         let w = window
-        let pts = a.stream.filter { $0.hr != nil && w.contains($0.t) }
-        let sel = hrSel.flatMap { s in pts.min { abs($0.t - s) < abs($1.t - s) } }
-        let hrs = pts.compactMap(\.hr)
-        let lo = (hrs.min() ?? 60) - 5, hi = (hrs.max() ?? 180) + 5
-        return Card(title: tr("Пульс", "Heart rate")) {
-            header(sel?.hr.map { "\(Int($0))" } ?? "", tr("уд/мин", "bpm"), sel?.t, Palette.heart, hint: hint)
-            Chart {
-                bands
-                ForEach(pts, id: \.t) { p in
-                    LineMark(x: .value("Мин", p.t), y: .value("Пульс", p.hr ?? 0))
-                        .foregroundStyle(Palette.heart.opacity(inPicked(p.t) ? 1 : 0.3))
-                        .interpolationMethod(.monotone)
+        return a.stream.indices.compactMap { i -> Pt? in
+            let p = a.stream[i]
+            guard w.contains(p.t), inPicked(p.t) else { return nil }
+            // сглаживаем скользящим средним, чтобы линии не дёргались от минуты к минуте
+            var pace: Double? = nil
+            if a.run {
+                let lo = max(0, i - 2), hi = min(a.stream.count - 1, i + 2)
+                let sp = mean(a.stream[lo...hi].map(\.speed))
+                if sp > 1.2 { pace = 1000 / sp }
+            }
+            let hl = max(0, i - 1), hh = min(a.stream.count - 1, i + 1)
+            let hrs = a.stream[hl...hh].compactMap(\.hr)
+            return Pt(t: p.t, hr: p.hr == nil || hrs.isEmpty ? nil : mean(hrs), pace: pace, ele: p.ele)
+        }
+    }
+
+    private func value(_ s: Series, _ p: Pt) -> Double? {
+        switch s { case .hr: return p.hr; case .pace: return p.pace; case .ele: return p.ele }
+    }
+
+    /// Номер выбранного отрезка — чтобы линии не соединялись через скрытые куски
+    private func segment(_ t: Int) -> Int { chosen.firstIndex { t >= $0.from && t < $0.to } ?? 0 }
+
+    private func label(_ s: Series, _ v: Double) -> String {
+        switch s {
+        case .hr: return "\(Int(v.rounded())) " + tr("уд/мин", "bpm")
+        case .pace: return Fmt.pace(v) + tr(" /км", " /km")
+        case .ele: return "\(Int(v.rounded())) " + tr("м", "m")
+        }
+    }
+
+    private var combinedChart: some View {
+        let pts = points
+        let series = available.filter { shown.contains($0) }
+        // каждый ряд растягиваем на свою высоту: 0…1; темп переворачиваем, чтобы быстрее было выше
+        var range: [Series: (Double, Double)] = [:]
+        for s in available {
+            let v = pts.compactMap { value(s, $0) }
+            if let lo = v.min(), let hi = v.max() { range[s] = (lo, max(hi, lo + (s == .ele ? 10 : 1))) }
+        }
+        // пульс сверху, темп снизу — у каждого своя полоса, чтобы линии не путались; высота — фон
+        let both = series.contains(.hr) && series.contains(.pace)
+        func band(_ s: Series) -> (Double, Double) {
+            switch s {
+            case .ele: return (0, 0.85)
+            case .hr: return both ? (0.56, 1) : (0.08, 1)
+            case .pace: return both ? (0.06, 0.46) : (0.08, 1)
+            }
+        }
+        func norm(_ s: Series, _ v: Double) -> Double {
+            guard let r = range[s] else { return 0 }
+            var x = (v - r.0) / (r.1 - r.0)
+            if s == .pace { x = 1 - x }
+            let b = band(s)
+            return b.0 + x * (b.1 - b.0)
+        }
+        let selPt = sel.flatMap { m in pts.min { abs($0.t - m) < abs($1.t - m) } }
+        let w = window
+        return Card(title: tr("Пульс, темп и высота", "Heart rate, pace and elevation")) {
+            HStack(spacing: 8) {
+                ForEach(available, id: \.self) { s in
+                    let on = shown.contains(s)
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            if on { if shown.count > 1 { shown.remove(s) } } else { shown.insert(s) }
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Circle().fill(on ? color(s) : Color.secondary.opacity(0.4)).frame(width: 8, height: 8)
+                            Text(name(s)).font(.caption.weight(.medium))
+                        }
+                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .background(Capsule().fill(on ? color(s).opacity(0.14) : Color.clear))
+                        .overlay(Capsule().stroke(on ? Color.clear : Color.secondary.opacity(0.3), lineWidth: 1))
+                        .foregroundStyle(on ? Color.primary : Color.secondary)
+                    }
+                    .buttonStyle(.plain)
                 }
-                ForEach(0..<5, id: \.self) { i in
-                    let v = hrZones[i].lo * model.profile.maxHR
-                    if v > lo && v < hi {
-                        RuleMark(y: .value("Зона", v))
-                            .foregroundStyle(Palette.zones[i].opacity(0.5))
-                            .lineStyle(StrokeStyle(lineWidth: 1, dash: [3]))
+                Spacer()
+            }
+            if let p = selPt {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 14) {
+                        ForEach(series, id: \.self) { s in
+                            if let v = value(s, p) {
+                                Text(label(s, v)).font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(color(s))
+                            }
+                        }
+                    }
+                    Text(tr("минута ", "minute ") + clock(p.t) + distanceAt(p.t)).font(.caption).foregroundStyle(.secondary)
+                }
+            } else {
+                Text(" ").font(.subheadline)
+                Text(" ").font(.caption)
+            }
+            Chart {
+                if shown.contains(.ele) && available.contains(.ele) {
+                    ForEach(pts.filter { $0.ele != nil }, id: \.t) { p in
+                        AreaMark(x: .value("Мин", p.t), y: .value("Знач", norm(.ele, p.ele!)),
+                                 series: .value("Ряд", "e\(segment(p.t))"), stacking: .unstacked)
+                            .foregroundStyle(Color.gray.opacity(0.10))
+                            .interpolationMethod(.catmullRom)
+                        LineMark(x: .value("Мин", p.t), y: .value("Знач", norm(.ele, p.ele!)),
+                                 series: .value("Ряд", "el\(segment(p.t))"))
+                            .foregroundStyle(Color.gray.opacity(0.3))
+                            .lineStyle(StrokeStyle(lineWidth: 1))
+                            .interpolationMethod(.catmullRom)
                     }
                 }
-                if let sel, let h = sel.hr {
-                    RuleMark(x: .value("Выбор", sel.t)).foregroundStyle(Color.secondary.opacity(0.4))
-                    PointMark(x: .value("Мин", sel.t), y: .value("Пульс", h)).foregroundStyle(Palette.heart).symbolSize(60)
+                ForEach(series.filter { $0 != .ele }, id: \.self) { s in
+                    ForEach(pts.filter { value(s, $0) != nil }, id: \.t) { p in
+                        LineMark(x: .value("Мин", p.t), y: .value("Знач", norm(s, value(s, p)!)),
+                                 series: .value("Ряд", "\(s)\(segment(p.t))"))
+                            .foregroundStyle(color(s))
+                            .lineStyle(StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
+                            .interpolationMethod(.catmullRom)
+                    }
+                }
+                if let p = selPt {
+                    RuleMark(x: .value("Выбор", p.t)).foregroundStyle(Color.secondary.opacity(0.4))
+                    ForEach(series, id: \.self) { s in
+                        if let v = value(s, p) {
+                            PointMark(x: .value("Мин", p.t), y: .value("Знач", norm(s, v))).foregroundStyle(color(s)).symbolSize(s == .ele ? 30 : 60)
+                        }
+                    }
                 }
             }
             .chartXScale(domain: w.lowerBound...w.upperBound)
-            .chartYScale(domain: lo...hi)
-            .chartXSelection(value: $hrSel)
+            .chartYScale(domain: -0.02...1.04)
+            .chartYAxis(.hidden)
+            .chartXSelection(value: $sel)
             .chartXAxisLabel(position: .bottom) { Text(tr("минуты", "minutes")) }
-            .frame(height: 190)
-        }
-    }
-
-    private var paceChart: some View {
-        let w = window
-        let pts = a.stream.indices.compactMap { i -> (Int, Double)? in
-            guard w.contains(a.stream[i].t) else { return nil }
-            let lo = max(0, i - 1), hi = min(a.stream.count - 1, i + 1)
-            let sp = mean(a.stream[lo...hi].map(\.speed))
-            return sp > 1.2 ? (a.stream[i].t, 1000 / sp / 60) : nil
-        }
-        let sel = paceSel.flatMap { s in pts.min { abs($0.0 - s) < abs($1.0 - s) } }
-        return Card(title: tr("Темп", "Pace"), subtitle: tr("мин/км, ниже — быстрее", "min/km, lower is faster")) {
-            header(sel.map { Fmt.pace($0.1 * 60) } ?? "", tr("/км", "/km"), sel?.0, Palette.accent, hint: hint)
-            Chart {
-                bands
-                ForEach(pts, id: \.0) { p in
-                    LineMark(x: .value("Мин", p.0), y: .value("Темп", p.1))
-                        .foregroundStyle(Palette.accent.opacity(inPicked(p.0) ? 1 : 0.3))
-                        .interpolationMethod(.monotone)
-                }
-                if let sel {
-                    RuleMark(x: .value("Выбор", sel.0)).foregroundStyle(Color.secondary.opacity(0.4))
-                    PointMark(x: .value("Мин", sel.0), y: .value("Темп", sel.1)).foregroundStyle(Palette.accent).symbolSize(60)
-                }
-            }
-            .chartXScale(domain: w.lowerBound...w.upperBound)
-            .chartYScale(domain: .automatic(includesZero: false, reversed: true))
-            .chartYAxis {
-                AxisMarks { v in
-                    AxisGridLine()
-                    AxisValueLabel { if let m = v.as(Double.self) { Text(Fmt.pace(m * 60)) } }
-                }
-            }
-            .chartXSelection(value: $paceSel)
-            .frame(height: 170)
+            .frame(height: 220)
         }
     }
 
@@ -261,9 +403,7 @@ struct WorkoutDetail: View {
 
     private var splits: some View {
         let best = a.splits.filter { !$0.partial }.map(\.sec).min() ?? 0
-        let hasEle = a.splits.contains { $0.elevGain != nil }
-        return Card(title: tr("Отрезки по километрам", "Kilometer splits"),
-                    subtitle: tr("Нажмите на отрезки, чтобы выделить их на графиках", "Tap splits to highlight them on the charts")) {
+        return Card(title: tr("Отрезки по километрам", "Kilometer splits")) {
             VStack(spacing: 0) {
                 row(tr("Км", "Km"), tr("Темп", "Pace"), tr("Т/у", "GAP"), tr("Пульс", "HR"), tr("Каденс", "Cad."), tr("Подъём", "Gain"))
                     .font(.caption).foregroundStyle(.secondary)
@@ -285,15 +425,11 @@ struct WorkoutDetail: View {
                     .onTapGesture {
                         withAnimation(.easeInOut(duration: 0.2)) {
                             if on { picked.remove(s.km) } else { picked.insert(s.km) }
-                            hrSel = nil; paceSel = nil
+                            sel = nil
                         }
                     }
                 }
             }
-            Text((hasEle ? "" : tr("Нет высоты по маршруту, поэтому Т/у равен темпу. ", "No route altitude, so GAP equals pace. "))
-                 + tr("Т/у — темп с учётом уклона: каким был бы темп на ровном месте при тех же усилиях (модель Минетти). Подъём — набор высоты на отрезке по данным часов.",
-                      "GAP is grade-adjusted pace: your pace on flat ground for the same effort (Minetti model). Gain is the climb within the split from the watch."))
-                .font(.caption).foregroundStyle(.secondary)
         }
     }
 
@@ -312,5 +448,74 @@ struct WorkoutDetail: View {
                 }
             }
         }
+    }
+}
+
+/// Карта с линией маршрута: старт, финиш, выделенные отрезки и точка под пальцем
+struct RouteMap: View {
+    var route: [RoutePoint]
+    var highlight: [[CLLocationCoordinate2D]]
+    var marker: CLLocationCoordinate2D?
+    var interactive: Bool
+
+    private var coords: [CLLocationCoordinate2D] { route.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) } }
+
+    var body: some View {
+        let c = coords
+        Map(initialPosition: .automatic, interactionModes: interactive ? .all : []) {
+            MapPolyline(coordinates: c)
+                .stroke(Palette.accent.opacity(highlight.isEmpty ? 1 : 0.45), style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round))
+            ForEach(highlight.indices, id: \.self) { i in
+                MapPolyline(coordinates: highlight[i])
+                    .stroke(Palette.activity, style: StrokeStyle(lineWidth: 6, lineCap: .round, lineJoin: .round))
+            }
+            if let f = c.first {
+                Annotation(tr("Старт", "Start"), coordinate: f) {
+                    Circle().fill(Palette.rest).frame(width: 14, height: 14).overlay(Circle().stroke(.white, lineWidth: 2))
+                }
+            }
+            if let l = c.last {
+                Annotation(tr("Финиш", "Finish"), coordinate: l) {
+                    Image(systemName: "flag.checkered").font(.caption2.weight(.bold)).foregroundStyle(.white)
+                        .frame(width: 22, height: 22).background(Circle().fill(Color.black.opacity(0.8)))
+                }
+            }
+            if let m = marker {
+                Annotation("", coordinate: m) {
+                    Circle().fill(Palette.heart).frame(width: 14, height: 14).overlay(Circle().stroke(.white, lineWidth: 3))
+                }
+            }
+        }
+        .mapStyle(.standard(pointsOfInterest: .excludingAll))
+    }
+}
+
+private struct TopCardBottom: PreferenceKey {
+    static var defaultValue: CGFloat = .infinity
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
+/// Значок вида спорта: мягкий кружок с цветным значком
+struct SportIcon: View {
+    var symbol: String
+    var size: CGFloat = 36
+
+    static func color(_ symbol: String) -> Color {
+        if symbol.contains("run") { return Color(red: 1.0, green: 0.50, blue: 0.20) }
+        if symbol.contains("walk") || symbol.contains("hiking") { return Color(red: 0.20, green: 0.72, blue: 0.45) }
+        if symbol.contains("cycle") { return Color(red: 0.15, green: 0.55, blue: 0.95) }
+        if symbol.contains("swim") { return Color(red: 0.10, green: 0.70, blue: 0.85) }
+        if symbol.contains("soccer") || symbol.contains("basketball") || symbol.contains("tennis") { return Color(red: 0.10, green: 0.65, blue: 0.60) }
+        if symbol.contains("dumbbell") || symbol.contains("boxing") || symbol.contains("core") || symbol.contains("bolt") { return Color(red: 0.95, green: 0.35, blue: 0.30) }
+        return Color(red: 0.45, green: 0.55, blue: 0.65)
+    }
+
+    var body: some View {
+        let c = Self.color(symbol)
+        Image(systemName: symbol)
+            .font(.system(size: size * 0.5, weight: .semibold))
+            .foregroundStyle(c)
+            .frame(width: size, height: size)
+            .background(Circle().fill(c.opacity(0.16)))
     }
 }

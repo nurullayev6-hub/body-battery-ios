@@ -319,7 +319,7 @@ final class HealthService {
             let k = dayIndex(s.date.addingTimeInterval(3 * 3600))
             guard k >= 0 && k < n else { continue }
             if let sp = nightSpan[k], s.date >= sp.0, s.date <= sp.1 { hrvNight[k, default: []].append(v) }
-            let kd = dayIndex(s.startDate)
+            let kd = dayIndex(s.date)
             if kd >= 0 && kd < n { hrvDay[kd, default: []].append(v) }
         }
         for k in 0..<n {
@@ -484,9 +484,19 @@ final class HealthService {
         let totalDist = dist.reduce(0, +)
         // Высота по маршруту часов (GPS + барометр): средняя за каждую минуту
         var ele = [Double?](repeating: nil, count: dur)
+        var route: [RoutePoint]? = nil
         if info.isRun || info.isWalk || info.isBike {
+            let locs = await routeLocations(w)
+            // эскиз маршрута для карты: только точные точки, не больше ~400
+            let good = locs.filter { $0.horizontalAccuracy >= 0 && $0.horizontalAccuracy < 50 }
+            if good.count > 1 {
+                let step = max(1, good.count / 400)
+                var pts = stride(from: 0, to: good.count, by: step).map { good[$0] }
+                if pts.last != good.last { pts.append(good.last!) }
+                route = pts.map { RoutePoint(lat: $0.coordinate.latitude, lon: $0.coordinate.longitude, t: $0.timestamp.timeIntervalSince(a)) }
+            }
             var eSum = [Double](repeating: 0, count: dur), eCnt = [Double](repeating: 0, count: dur)
-            for l in await routeLocations(w) where l.verticalAccuracy >= 0 {
+            for l in locs where l.verticalAccuracy >= 0 {
                 let i = Int(l.timestamp.timeIntervalSince(a) / 60)
                 if i >= 0 && i < dur { eSum[i] += l.altitude; eCnt[i] += 1 }
             }
@@ -524,7 +534,8 @@ final class HealthService {
             .quantity.doubleValue(for: bpm)
 
         let r = WorkoutRecord(id: w.uuid, type: info.name, symbol: info.symbol, isRun: info.isRun, isBike: info.isBike,
-                              start: startM, end: endM, startDate: a, kcal: kcal, recovery1: rec, stream: stream)
+                              start: startM, end: endM, startDate: a, kcal: kcal, recovery1: rec, stream: stream,
+                              seconds: w.duration, route: route)
         // кэшируем только завершённые тренировки старше часа
         if b < Date().addingTimeInterval(-3600) { cache.put(r) }
         return r
@@ -568,7 +579,7 @@ final class WorkoutCache {
     private let url: URL = {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent("workouts-v3.json")
+        return dir.appendingPathComponent("workouts-v4.json")
     }()
 
     init() {

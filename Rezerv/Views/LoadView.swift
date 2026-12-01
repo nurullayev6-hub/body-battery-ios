@@ -176,8 +176,7 @@ struct LoadView: View {
             ForEach(rep.workouts.prefix(12)) { x in
                 let info = WorkoutTypeInfo.of(raw: x.w.activity)
                 HStack(spacing: 12) {
-                    Image(systemName: info.symbol).foregroundStyle(.white).frame(width: 32, height: 32)
-                        .background(Circle().fill(Palette.activity))
+                    SportIcon(symbol: info.symbol, size: 34)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(info.name).font(.subheadline.weight(.semibold))
                         Text(rowDetail(x.w)).font(.caption).foregroundStyle(.secondary)
