@@ -7,7 +7,7 @@ struct HeartView: View {
     var body: some View {
             ScrollView {
                 VStack(spacing: 16) {
-                    DayStrip()
+                    DayStrip(compact: true)
                     if let s = model.summary(day: model.selectedDay) {
                         let pts = s.points.filter { $0.hr != nil }
                         overview(pts)

@@ -109,9 +109,9 @@ struct TodayView: View {
         .buttonStyle(.plain)
     }
 
-    static func readinessCard(_ rep: TrainingReport) -> some View {
+    static func readinessCard(_ readiness: Readiness?) -> some View {
         Card {
-            if let r = rep.readiness {
+            if let r = readiness {
                 VStack(spacing: 14) {
                     ScoreRing(score: Double(r.score), label: tr("готовность", "readiness"), color: Palette.level(Double(r.score)), size: 170)
                         .frame(maxWidth: .infinity)
@@ -210,18 +210,32 @@ struct Tile: View {
 
 /// Готовность подробно — открывается с плитки
 struct ReadinessView: View {
+    @EnvironmentObject var model: AppModel
     var rep: TrainingReport
+
+    private var snap: ReadinessSnapshot? {
+        guard let h = model.patchedHistory else { return nil }
+        return TrainingEngine.snapshot(at: model.dayDate(model.selectedDay), days: h.days, pmc: rep.pmc)
+    }
+
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
-                TodayView.readinessCard(rep)
-                ReadinessTipsCard(tips: ReadinessTip.make(rep))
+                DayStrip(compact: true)
+                if let s = snap, s.readiness != nil {
+                    TodayView.readinessCard(s.readiness)
+                    ReadinessTipsCard(tips: ReadinessTip.make(s))
+                } else if model.selectedDay == 7 {
+                    TodayView.readinessCard(rep.readiness)
+                } else {
+                    Card { Text(tr("За этот день мало данных для оценки готовности.", "Not enough data for readiness on this day.")).foregroundStyle(.secondary) }
+                }
             }
             .padding(16)
         }
-            .background(Color(.systemGroupedBackground))
-            .navigationTitle(tr("Готовность", "Readiness"))
-            .navigationBarTitleDisplayMode(.inline)
+        .background(Color(.systemGroupedBackground))
+        .navigationTitle(tr("Готовность", "Readiness"))
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -234,16 +248,16 @@ struct ReadinessTip: Identifiable {
     var text: String
     var rank: Double
 
-    static func make(_ rep: TrainingReport) -> [ReadinessTip] {
+    static func make(_ snap: ReadinessSnapshot) -> [ReadinessTip] {
         var out: [ReadinessTip] = []
-        let parts = rep.readiness?.parts ?? []
+        let parts = snap.readiness?.parts ?? []
         func score(_ name: String) -> Double { parts.first { $0.name == name }?.score ?? 100 }
 
         // Сон
         let sleepS = score(tr("Сон", "Sleep"))
         if sleepS < 75 {
-            let last = (rep.sleep.latest ?? 0) * 60
-            let debt = rep.sleepDebt7
+            let last = snap.sleepMin ?? 0
+            let debt = snap.debt7
             var t = last > 0 && last < 420
                 ? tr("Прошлой ночью \(Fmt.hm(Int(last))). Сегодня ложитесь на 30–60 минут раньше.", "Last night \(Fmt.hm(Int(last))). Go to bed 30–60 minutes earlier tonight.")
                 : tr("Ложитесь на 30–60 минут раньше обычного.", "Go to bed 30–60 minutes earlier than usual.")
@@ -262,7 +276,7 @@ struct ReadinessTip: Identifiable {
         // Пульс покоя
         let rhrS = score(tr("Пульс покоя", "Resting HR"))
         if rhrS < 70 {
-            let d = (rep.rhr.latest ?? 0) - (rep.rhr.baseline ?? rep.rhr.latest ?? 0)
+            let d = (snap.rhr ?? 0) - (snap.rhrBase ?? snap.rhr ?? 0)
             let pre = d >= 1 ? tr("Пульс покоя на \(Int(d.rounded())) уд/мин выше нормы. ", "Resting HR is \(Int(d.rounded())) bpm above baseline. ") : ""
             out.append(ReadinessTip(symbol: "heart.fill", color: Palette.high, title: tr("Пульс покоя повышен", "Resting HR is up"),
                 text: pre + tr("Так бывает от усталости, начала простуды, алкоголя, жары или позднего ужина. Снизьте интенсивность и проверьте самочувствие. Если держится 3 дня и больше, возьмите день отдыха.",
@@ -273,13 +287,13 @@ struct ReadinessTip: Identifiable {
         let loadS = score(tr("Нагрузка", "Training load"))
         if loadS < 70 {
             var t = ""
-            if rep.tsb < -10 { t += tr("Свежесть \(Fmt.signed(rep.tsb)): накопилась усталость. 1–2 дня отдыха или лёгкие 30–40 минут. ", "Form is \(Fmt.signed(rep.tsb)): fatigue has built up. Take 1–2 rest days or easy 30–40 minutes. ") }
-            if let a = rep.acwr, a > 1.3 { t += tr("Нагрузка за неделю выросла резко (ACWR \(Fmt.two(a))). Добавляйте не больше 10% объёма в неделю.", "Weekly load jumped (ACWR \(Fmt.two(a))). Add no more than 10% volume per week.") }
+            if snap.tsb < -10 { t += tr("Свежесть \(Fmt.signed(snap.tsb)): накопилась усталость. 1–2 дня отдыха или лёгкие 30–40 минут. ", "Form is \(Fmt.signed(snap.tsb)): fatigue has built up. Take 1–2 rest days or easy 30–40 minutes. ") }
+            if let a = snap.acwr, a > 1.3 { t += tr("Нагрузка за неделю выросла резко (ACWR \(Fmt.two(a))). Добавляйте не больше 10% объёма в неделю.", "Weekly load jumped (ACWR \(Fmt.two(a))). Add no more than 10% volume per week.") }
             if t.isEmpty { t = tr("Чередуйте тяжёлые и лёгкие дни, после интенсивной тренировки нужен лёгкий день.", "Alternate hard and easy days; an intense session needs an easy day after it.") }
             out.append(ReadinessTip(symbol: "figure.run", color: Palette.med, title: tr("Разгрузите нагрузку", "Ease the load"), text: t, rank: loadS))
         }
         // Режим
-        if let sd = rep.onsetSD, sd > 45 {
+        if let sd = snap.onsetSD, sd > 45 {
             out.append(ReadinessTip(symbol: "clock.fill", color: .teal, title: tr("Ровный режим", "Steady schedule"),
                 text: tr("Время засыпания скачет на ±\(Int(sd.rounded())) мин. Ложитесь и вставайте в одно время, в пределах получаса, и в выходные тоже.",
                          "Your bedtime varies by ±\(Int(sd.rounded())) min. Go to bed and get up at the same time, within half an hour, weekends included."),

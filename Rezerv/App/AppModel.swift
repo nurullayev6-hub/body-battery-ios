@@ -156,6 +156,9 @@ final class AppModel: ObservableObject {
 
     /// Дополняет последние дни истории данными недели (если долгая выборка что-то не вернула):
     /// HRV за ночь или за день, пульс покоя и сон. Так «Сегодня» и «Сон» показывают одно и то же.
+    /// История, дополненная данными недели — для готовности за прошлые дни
+    var patchedHistory: TrainingHistory? { history.map(patched) }
+
     private func patched(_ h: TrainingHistory) -> TrainingHistory {
         guard let raw else { return h }
         var h = h

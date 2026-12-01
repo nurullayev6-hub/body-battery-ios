@@ -144,8 +144,40 @@ struct LevelRing: View {
 /// Выбор дня недели (1…7): мини-столбик диапазона резерва за день, день недели и число
 struct DayStrip: View {
     @EnvironmentObject var model: AppModel
+    /// Компактная лента: только день недели и число, для экранов Сон/Пульс/HRV/Готовность
+    var compact = false
 
     var body: some View {
+        if compact { compactBody } else { fullBody }
+    }
+
+    private var compactBody: some View {
+        HStack(spacing: 2) {
+            ForEach(1...7, id: \.self) { k in
+                let d = model.dayDate(k)
+                let sel = model.selectedDay == k
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) { model.selectedDay = k }
+                } label: {
+                    VStack(spacing: 1) {
+                        Text(k == 7 ? tr("Сег", "Tod") : Fmt.dayShort(d)).font(.system(size: 10))
+                            .foregroundStyle(sel ? Color.white.opacity(0.9) : .secondary)
+                        Text(Fmt.dayNum(d)).font(.footnote.weight(.semibold)).monospacedDigit()
+                            .foregroundStyle(sel ? Color.white : .primary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 5)
+                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(sel ? Palette.accent : Color.clear))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(4)
+        .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(Color(.secondarySystemGroupedBackground)))
+    }
+
+    private var fullBody: some View {
         HStack(spacing: 4) {
             ForEach(1...7, id: \.self) { k in
                 let d = model.dayDate(k)

@@ -7,7 +7,7 @@ struct SleepView: View {
     var body: some View {
             ScrollView {
                 VStack(spacing: 16) {
-                    DayStrip()
+                    DayStrip(compact: true)
                     if let n = model.night(endingOn: model.selectedDay) {
                         score(n)
                         hypnogram(n)
