@@ -535,7 +535,9 @@ final class HealthService {
 
         let r = WorkoutRecord(id: w.uuid, type: info.name, symbol: info.symbol, isRun: info.isRun, isBike: info.isBike,
                               start: startM, end: endM, startDate: a, kcal: kcal, recovery1: rec, stream: stream,
-                              seconds: w.duration, route: route)
+                              seconds: w.duration, route: route,
+                              tempC: (w.metadata?[HKMetadataKeyWeatherTemperature] as? HKQuantity)?.doubleValue(for: .degreeCelsius()),
+                              humidity: ((w.metadata?[HKMetadataKeyWeatherHumidity] as? HKQuantity)?.doubleValue(for: .percent())).map { $0 <= 1 ? $0 * 100 : $0 })
         // кэшируем только завершённые тренировки старше часа
         if b < Date().addingTimeInterval(-3600) { cache.put(r) }
         return r
@@ -579,7 +581,7 @@ final class WorkoutCache {
     private let url: URL = {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent("workouts-v4.json")
+        return dir.appendingPathComponent("workouts-v5.json")
     }()
 
     init() {

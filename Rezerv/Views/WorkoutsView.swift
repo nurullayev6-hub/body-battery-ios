@@ -136,6 +136,14 @@ struct WorkoutDetail: View {
         .overlay(alignment: .bottom) { Divider() }
     }
 
+    /// «12° · 65%» из метаданных тренировки (Apple Watch пишет погоду для уличных тренировок)
+    private var weather: String? {
+        var p: [String] = []
+        if let t = workout.tempC { p.append("\(Int(t.rounded()))°") }
+        if let h = workout.humidity { p.append("\(Int(h.rounded()))%") }
+        return p.isEmpty ? nil : p.joined(separator: " · ")
+    }
+
     private var summaryCard: some View {
                 Card {
                     VStack(alignment: .leading, spacing: 14) {
@@ -161,6 +169,15 @@ struct WorkoutDetail: View {
                                 GridRow {
                                     Stat(label: tr("Каденс", "Cadence"), value: a.cadence > 0 ? "\(a.cadence)" : "—", unit: tr("шаг/мин", "spm"))
                                     Stat(label: tr("Калории", "Calories"), value: "\(Int(a.kcal.rounded()))", unit: tr("ккал", "kcal"))
+                                }
+                                GridRow {
+                                    Stat(label: tr("Набор высоты", "Elevation gain"), value: a.elev > 0 ? "+\(a.elev)" : "—", unit: tr("м", "m"))
+                                    Stat(label: tr("Погода", "Weather"), value: weather ?? "—")
+                                }
+                            } else if weather != nil {
+                                GridRow {
+                                    Stat(label: tr("Погода", "Weather"), value: weather ?? "—")
+                                    Color.clear.frame(height: 1)
                                 }
                             }
                         }
@@ -207,7 +224,13 @@ struct WorkoutDetail: View {
         let pts = a.stream.filter { inPicked($0.t) }
         let hr = pts.compactMap(\.hr)
         let cad = pts.map(\.cadence).filter { $0 > 0 }
-        let gain = chosen.compactMap(\.elevGain)
+        let gain = chosen.reduce(0.0) { acc, sp in
+            let s = a.stream
+            guard !s.isEmpty else { return acc }
+            let from = min(max(0, sp.from), s.count - 1), to = min(max(0, sp.to - 1), s.count - 1)
+            let g0 = from > 0 ? s[from - 1].elevGain : 0
+            return acc + max(0, s[to].elevGain - g0)
+        }
         let gapSecs = chosen.reduce(0.0) { $0 + ($1.gap ?? $1.sec) * $1.meters / 1000 }
         let names = chosen.map { $0.partial ? Fmt.one($0.km) : "\(Int($0.km))" }.joined(separator: ", ")
         return Card(title: tr("Выбрано отрезков: \(chosen.count)", "Splits selected: \(chosen.count)"), subtitle: tr("Км ", "Km ") + names) {
@@ -222,10 +245,13 @@ struct WorkoutDetail: View {
                     Stat(label: tr("Т/у", "GAP"), value: meters > 0 ? Fmt.pace(gapSecs * 1000 / meters) : "—", unit: tr("/км", "/km"))
                     Stat(label: tr("Каденс", "Cadence"), value: cad.isEmpty ? "—" : "\(Int(mean(cad).rounded()))")
                 }
+                GridRow {
+                    Stat(label: tr("Набор высоты", "Elevation gain"), value: a.elev > 0 ? "+\(Int(gain.rounded()))" : "—", unit: tr("м", "m"))
+                    Color.clear.frame(height: 1)
+                    Color.clear.frame(height: 1)
+                }
             }
             HStack {
-                Text(gain.isEmpty ? "" : tr("Набор высоты: +\(gain.reduce(0, +)) м", "Elevation gain: +\(gain.reduce(0, +)) m"))
-                    .font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Button(tr("Сбросить", "Clear")) { withAnimation { picked = [] } }.font(.subheadline)
             }
@@ -371,7 +397,7 @@ struct WorkoutDetail: View {
                         LineMark(x: .value("Мин", p.t), y: .value("Знач", norm(s, value(s, p)!)),
                                  series: .value("Ряд", "\(s)\(segment(p.t))"))
                             .foregroundStyle(color(s))
-                            .lineStyle(StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
+                            .lineStyle(StrokeStyle(lineWidth: s == .pace ? 1.3 : 2.2, lineCap: .round, lineJoin: .round))
                             .interpolationMethod(.catmullRom)
                     }
                 }
@@ -433,12 +459,26 @@ struct WorkoutDetail: View {
         }
     }
 
+    /// Диапазон пульса зоны по макс. пульсу профиля: «<131», «131–149», «>168»
+    private func zoneRange(_ i: Int) -> String {
+        let m = model.profile.maxHR
+        let lo = [0.5, 0.6, 0.7, 0.8, 0.9].map { Int((m * $0).rounded()) }
+        let u = tr(" уд/мин", " bpm")
+        if i == 0 { return "<\(lo[1])" + u }
+        if i == 4 { return "≥\(lo[4])" + u }
+        return "\(lo[i])–\(lo[i + 1] - 1)" + u
+    }
+
     private var zones: some View {
         let total = max(1, a.zones.reduce(0, +))
         return Card(title: tr("Пульсовые зоны", "Heart rate zones")) {
             ForEach(0..<5, id: \.self) { i in
                 HStack {
-                    Text(hrZones[i].name).font(.subheadline).frame(width: 64, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Z\(i + 1) (\(hrZones[i].note))").font(.subheadline).lineLimit(1).minimumScaleFactor(0.8)
+                        Text(zoneRange(i)).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                    }
+                    .frame(width: 158, alignment: .leading)
                     GeometryReader { g in
                         RoundedRectangle(cornerRadius: 4).fill(Palette.zones[i])
                             .frame(width: max(2, g.size.width * CGFloat(a.zones[i]) / CGFloat(total)))
