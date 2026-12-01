@@ -1,4 +1,5 @@
 import SwiftUI
+import Charts
 
 /// «Сегодня»: готовность к нагрузке, отклонения и ключевые показатели
 struct TodayView: View {
@@ -7,6 +8,7 @@ struct TodayView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
+                batteryCard
                 if let rep = model.report {
                     readinessCard(rep)
                     anomalies(rep)
@@ -31,6 +33,38 @@ struct TodayView: View {
         .navigationTitle(tr("Сегодня", "Today"))
         .toolbar { SettingsButton() }
         .refreshable { await model.refresh() }
+    }
+
+    /// Батарейка резерва энергии — главный показатель, как карточка Body Battery в Garmin
+    @ViewBuilder private var batteryCard: some View {
+        if let s = model.summary(day: 7) {
+            NavigationLink { EnergyView() } label: {
+                Card {
+                    HStack(alignment: .center, spacing: 16) {
+                        BatteryGauge(level: s.current)
+                            .frame(width: 74, height: 128)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(tr("Резерв энергии", "Energy reserve")).font(.subheadline).foregroundStyle(.secondary)
+                            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                                Text("\(Int(s.current.rounded()))")
+                                    .font(.system(size: 44, weight: .bold, design: .rounded)).monospacedDigit()
+                                    .foregroundStyle(Palette.level(s.current))
+                                Text(tr("из 100", "of 100")).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Text(levelWord(s.current)).font(.subheadline.weight(.semibold))
+                            HStack(spacing: 12) {
+                                Label(Fmt.signed(s.charged), systemImage: "arrow.up").foregroundStyle(Palette.rest)
+                                Label(Fmt.signed(s.drained), systemImage: "arrow.down").foregroundStyle(Palette.high)
+                            }
+                            .font(.caption.weight(.semibold)).monospacedDigit()
+                            DaySparkline(points: s.points).frame(height: 34)
+                        }
+                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+        }
     }
 
     private func readinessCard(_ rep: TrainingReport) -> some View {
@@ -157,5 +191,56 @@ struct ScoreRing: View {
             }
         }
         .frame(width: size, height: size)
+    }
+}
+
+/// Вертикальная батарейка с уровнем 0–100
+struct BatteryGauge: View {
+    var level: Double
+
+    var body: some View {
+        GeometryReader { g in
+            let cap = g.size.height * 0.07
+            let bh = g.size.height - cap
+            let lw = max(3, g.size.width * 0.06)
+            let inner = bh - lw * 3
+            VStack(spacing: 0) {
+                RoundedRectangle(cornerRadius: 3).fill(Color.primary.opacity(0.35))
+                    .frame(width: g.size.width * 0.38, height: cap)
+                ZStack(alignment: .bottom) {
+                    RoundedRectangle(cornerRadius: g.size.width * 0.2, style: .continuous)
+                        .stroke(Color.primary.opacity(0.35), lineWidth: lw)
+                    RoundedRectangle(cornerRadius: g.size.width * 0.12, style: .continuous)
+                        .fill(LinearGradient(colors: [Palette.level(level), Palette.level(level).opacity(0.75)], startPoint: .bottom, endPoint: .top))
+                        .frame(height: max(6, inner * CGFloat(min(100, max(0, level)) / 100)))
+                        .padding(lw * 1.5)
+                }
+                .frame(height: bh)
+            }
+        }
+        .animation(.easeInOut, value: level)
+        .accessibilityElement()
+        .accessibilityLabel(tr("Резерв энергии \(Int(level.rounded())) из 100", "Energy reserve \(Int(level.rounded())) of 100"))
+    }
+}
+
+/// Мини-кривая уровня за сегодня
+struct DaySparkline: View {
+    var points: [EnergyPoint]
+
+    var body: some View {
+        Chart {
+            ForEach(points, id: \.m) { p in
+                AreaMark(x: .value("t", p.m), y: .value("v", p.level))
+                    .foregroundStyle(LinearGradient(colors: [Palette.accent.opacity(0.3), Palette.accent.opacity(0.02)], startPoint: .top, endPoint: .bottom))
+                    .interpolationMethod(.monotone)
+                LineMark(x: .value("t", p.m), y: .value("v", p.level))
+                    .foregroundStyle(Palette.accent)
+                    .interpolationMethod(.monotone)
+            }
+        }
+        .chartYScale(domain: 0...100)
+        .chartXAxis(.hidden)
+        .chartYAxis(.hidden)
     }
 }

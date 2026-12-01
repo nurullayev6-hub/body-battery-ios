@@ -29,8 +29,10 @@ struct Split: Identifiable {
     var cadence: Int = 0     // шаг/мин
     var elevGain: Int? = nil // набор высоты, м (если есть высота по маршруту)
     var gap: Double? = nil   // темп с учётом уклона, сек/км
+    var meters: Double = 1000
 
-    var meters: Double { partial ? (km - floor(km)) * 1000 : 1000 }
+    /// Точное время отрезка, сек
+    var seconds: Double { sec * meters / 1000 }
 }
 
 /// Цена бега на уклоне относительно ровного места (Minetti et al., 2002).
@@ -59,6 +61,8 @@ struct WorkoutAnalysis {
     var elev: Int
     var pace: Double?      // сек/км
     var speedKmh: Double?
+    var seconds: Double    // точная длительность, сек
+    var route: [RoutePoint]
 }
 
 enum WorkoutEngine {
@@ -79,39 +83,48 @@ enum WorkoutEngine {
         var splits: [Split] = []
         if run {
             let hasEle = st.contains { $0.ele != nil }
-            func make(_ a: Int, _ b: Int, km: Double, meters: Double, partial: Bool) -> Split {
+            let total = w.seconds ?? Double(st.count * 60)
+            /// Точная секунда, когда набралась дистанция d: внутри минуты считаем скорость ровной
+            func timeAt(_ d: Double) -> Double {
+                guard let i = st.firstIndex(where: { $0.distance >= d }) else { return total }
+                let prev = i > 0 ? st[i - 1].distance : 0
+                let inMin = st[i].distance - prev
+                let f = inMin > 0 ? (d - prev) / inMin : 1
+                return min(total, (Double(i) + f) * 60)
+            }
+            func make(_ a: Int, _ b: Int, km: Double, meters: Double, partial: Bool, t0: Double, t1: Double) -> Split {
                 let seg = Array(st[a..<b])
                 let hr = seg.compactMap(\.hr)
-                let mins = Double(b - a)
-                var sp = Split(km: km, sec: mins * 60 * 1000 / max(1, meters), hr: hr.isEmpty ? 0 : Int(mean(hr).rounded()), partial: partial)
-                sp.from = a; sp.to = b
+                var sp = Split(km: km, sec: max(1, t1 - t0) * 1000 / max(1, meters), hr: hr.isEmpty ? 0 : Int(mean(hr).rounded()), partial: partial)
+                sp.from = a; sp.to = b; sp.meters = meters
                 let cad = seg.map(\.cadence).filter { $0 > 0 }
                 sp.cadence = cad.isEmpty ? 0 : Int(mean(cad).rounded())
                 let g0 = a > 0 ? st[a - 1].elevGain : 0
                 if hasEle {
                     sp.elevGain = Int((seg.last!.elevGain - g0).rounded())
-                    // эквивалентная дистанция на ровном месте: каждая минута с её уклоном
-                    var flat = 0.0, prev = a > 0 ? st[a - 1].ele : seg.first?.ele
+                    // во сколько раз «ровная» дистанция больше реальной: каждая минута с её уклоном
+                    var flat = 0.0, real = 0.0, prev = a > 0 ? st[a - 1].ele : seg.first?.ele
                     for q in seg {
                         let d = q.speed * 60
                         let grade = (d > 5 && q.ele != nil && prev != nil) ? (q.ele! - prev!) / d : 0
-                        flat += d * gradeCostFactor(grade)
+                        flat += d * gradeCostFactor(grade); real += d
                         if q.ele != nil { prev = q.ele }
                     }
-                    if flat > 0 { sp.gap = mins * 60 * 1000 / flat }
+                    if flat > 0 && real > 0 { sp.gap = sp.sec * real / flat }
                 } else {
                     sp.gap = sp.sec
                 }
                 return sp
             }
-            var next = 1000.0, lastT = 0
+            var next = 1000.0, lastT = 0, lastSec = 0.0
             for p in st where p.distance >= next {
-                splits.append(make(lastT, p.t + 1, km: next / 1000, meters: 1000, partial: false))
-                lastT = p.t + 1; next += 1000
+                let t = timeAt(next)
+                splits.append(make(lastT, p.t + 1, km: next / 1000, meters: 1000, partial: false, t0: lastSec, t1: t))
+                lastT = p.t + 1; lastSec = t; next += 1000
             }
             let rest = dist - (next - 1000)
             if rest > 150 && lastT < st.count {
-                splits.append(make(lastT, st.count, km: (dist / 10).rounded() / 100, meters: rest, partial: true))
+                splits.append(make(lastT, st.count, km: (dist / 10).rounded() / 100, meters: rest, partial: true, t0: lastSec, t1: total))
             }
         }
         if let k = w.kcal { kcal = k }
@@ -121,13 +134,15 @@ enum WorkoutEngine {
         if !w.isBike { cad = st.reduce(0) { $0 + $1.cadence } / Double(max(1, st.count)) }
         else { let c = st.map(\.cadence).filter { $0 > 0 }; cad = mean(c) }
         let dur = st.count
+        let secs = w.seconds ?? Double(dur * 60)
         return WorkoutAnalysis(
             stream: st, dur: dur, dist: dist, run: run, bike: w.isBike,
             avgHR: Int(mean(hrs).rounded()), maxHR: Int(hrs.max() ?? 0), zones: zones, trimp: trimp, kcal: kcal,
             splits: splits, recovery1: w.recovery1, effect: effect, cadence: Int(cad.rounded()),
             elev: Int((st.last?.elevGain ?? 0).rounded()),
-            pace: run && dist > 0 ? Double(dur) * 60 / (dist / 1000) : nil,
-            speedKmh: w.isBike && dur > 0 ? dist / 1000 / (Double(dur) / 60) : nil)
+            pace: run && dist > 0 ? secs / (dist / 1000) : nil,
+            speedKmh: w.isBike && secs > 0 ? dist / 1000 / (secs / 3600) : nil,
+            seconds: secs, route: w.route ?? [])
     }
 }
 

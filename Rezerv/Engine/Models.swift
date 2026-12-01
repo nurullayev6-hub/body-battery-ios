@@ -59,8 +59,17 @@ struct WorkoutRecord: Identifiable, Codable, Equatable {
     var kcal: Double?
     var recovery1: Double?   // HeartRateRecoveryOneMinute
     var stream: [WorkoutPoint]
+    var seconds: Double? = nil       // точная длительность из Здоровья, сек
+    var route: [RoutePoint]? = nil   // маршрут GPS (прорежен до ~400 точек)
 
     var duration: Int { max(1, end - start) }
+}
+
+/// Точка маршрута: широта, долгота, секунда от начала тренировки
+struct RoutePoint: Codable, Equatable {
+    var lat: Double
+    var lon: Double
+    var t: Double
 }
 
 struct TimedValue: Codable, Equatable {
