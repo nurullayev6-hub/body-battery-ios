@@ -155,6 +155,8 @@ struct ProfileSettingsView: View {
     @State private var restHR = ""
     @State private var lthr = ""
     @State private var applied = false
+    @State private var zonesManual = HRZoneSettings.manual
+    @State private var zb = HRZoneSettings.bounds.map(String.init) + Array(repeating: "", count: max(0, 4 - HRZoneSettings.bounds.count))
 
     var body: some View {
         Form {
@@ -180,6 +182,34 @@ struct ProfileSettingsView: View {
                 Text(tr("Оставьте поле пустым, и значение посчитается само. Если знаете макс. пульс по тесту, впишите его: от него зависят зоны и VO2max. Пульс на пороге — средний пульс последних 20 минут 30-минутного забега в полную силу; по умолчанию 88% от максимального.",
                         "Leave a field empty for the automatic value. If you know your max HR from a test, enter it: zones and VO2max depend on it. Threshold HR is your average over the last 20 minutes of a 30-minute all-out run; by default it is 88% of max."))
             }
+            Section {
+                Picker(tr("Зоны", "Zones"), selection: $zonesManual) {
+                    Text(tr("Авто", "Auto")).tag(false)
+                    Text(tr("Свои", "Custom")).tag(true)
+                }
+                .pickerStyle(.segmented)
+                .onChange(of: zonesManual) { _, v in HRZoneSettings.manual = v; applyZones() }
+                if zonesManual {
+                    ForEach(0..<4, id: \.self) { i in
+                        HStack {
+                            Text(tr("Зона \(i + 2) от", "Zone \(i + 2) from"))
+                            Spacer()
+                            TextField(tr("уд/мин", "bpm"), text: $zb[i])
+                                .keyboardType(.numberPad).multilineTextAlignment(.trailing).frame(width: 90)
+                        }
+                    }
+                    Button(tr("Сохранить зоны", "Save zones")) { applyZones() }
+                }
+                ForEach(0..<5, id: \.self) { i in
+                    LabeledContent("Z\(i + 1) · \(hrZones[i].note)", value: HRZoneSettings.range(i, maxHR: model.profile.maxHR, rest: model.profile.restingHR) + tr(" уд/мин", " bpm"))
+                        .font(.footnote)
+                }
+            } header: {
+                Text(tr("Пульсовые зоны", "Heart rate zones"))
+            } footer: {
+                Text(tr("«Авто» считает зоны как Apple Watch: по резерву пульса от пульса покоя \(Int(model.profile.restingHR)) до макс. \(Int(model.profile.maxHR)). Границы зон 2–5 — 60/70/80/90% резерва. Сами зоны Apple другие приложения прочитать не могут, поэтому числа могут отличаться на 1–3 удара, если у Apple другой пульс покоя или макс. Чтобы было точно как в часах, выберите «Свои» и перепишите нижние границы зон 2–5: приложение Watch на iPhone → Тренировка → Пульсовые зоны.",
+                        "Auto works like Apple Watch: heart rate reserve from resting HR \(Int(model.profile.restingHR)) to max \(Int(model.profile.maxHR)). Zones 2–5 start at 60/70/80/90% of the reserve. Other apps can't read Apple's own zones, so values may differ by 1–3 bpm if Apple uses a different resting or max HR. To match exactly, choose Custom and copy the lower bounds of zones 2–5: Watch app on iPhone → Workout → Heart Rate Zones."))
+            }
         }
         .navigationTitle(tr("Профиль и пульс", "Profile and heart rate"))
         .onAppear {
@@ -187,6 +217,12 @@ struct ProfileSettingsView: View {
             restHR = model.overrideRestingHR > 0 ? "\(Int(model.overrideRestingHR))" : ""
             lthr = model.overrideLTHR > 0 ? "\(Int(model.overrideLTHR))" : ""
         }
+    }
+
+    private func applyZones() {
+        let v = zb.compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+        if v.count == 4 { HRZoneSettings.bounds = v }
+        model.applyOverrides()
     }
 
     private func field(_ title: String, auto: Double, text: Binding<String>) -> some View {

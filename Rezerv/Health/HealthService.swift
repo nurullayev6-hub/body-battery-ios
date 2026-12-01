@@ -505,9 +505,14 @@ final class HealthService {
         // Набор высоты: сумма подъёмов между минутами, подогнанная под итог Apple, если он есть
         var gainCum = [Double](repeating: 0, count: dur)
         if ele.contains(where: { $0 != nil }) {
-            var g = 0.0, prev: Double? = nil
+            // подъёмы меньше 2 м между точками отсчёта считаем шумом GPS
+            var g = 0.0, ref: Double? = nil
             for i in 0..<dur {
-                if let e = ele[i] { if let p = prev, e > p { g += e - p }; prev = e }
+                if let e = ele[i] {
+                    if let r = ref {
+                        if e - r >= 2 { g += e - r; ref = e } else if e < r { ref = e }
+                    } else { ref = e }
+                }
                 gainCum[i] = g
             }
             if elevTotal > 0 && g > 0 { for i in 0..<dur { gainCum[i] *= elevTotal / g } }
@@ -535,7 +540,10 @@ final class HealthService {
 
         let r = WorkoutRecord(id: w.uuid, type: info.name, symbol: info.symbol, isRun: info.isRun, isBike: info.isBike,
                               start: startM, end: endM, startDate: a, kcal: kcal, recovery1: rec, stream: stream,
-                              seconds: w.duration, route: route)
+                              seconds: w.duration, route: route,
+                              tempC: (w.metadata?[HKMetadataKeyWeatherTemperature] as? HKQuantity)?.doubleValue(for: .degreeCelsius()),
+                              humidity: ((w.metadata?[HKMetadataKeyWeatherHumidity] as? HKQuantity)?.doubleValue(for: .percent())).map { $0 <= 1 ? $0 * 100 : $0 },
+                              elapsed: b.timeIntervalSince(a))
         // кэшируем только завершённые тренировки старше часа
         if b < Date().addingTimeInterval(-3600) { cache.put(r) }
         return r
@@ -579,7 +587,7 @@ final class WorkoutCache {
     private let url: URL = {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent("workouts-v4.json")
+        return dir.appendingPathComponent("workouts-v5.json")
     }()
 
     init() {

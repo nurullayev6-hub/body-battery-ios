@@ -108,15 +108,13 @@ struct HeartView: View {
 
     private func zones(_ pts: [EnergyPoint]) -> some View {
         var mins = [0, 0, 0, 0, 0]
-        for p in pts { if let h = p.hr { let z = zoneIndex(h, maxHR: model.profile.maxHR); if z >= 0 { mins[z] += 5 } } }
-        return Card(title: tr("Время в пульсовых зонах", "Time in HR zones"), subtitle: tr("Макс. пульс \(Int(model.profile.maxHR)) уд/мин", "Max HR \(Int(model.profile.maxHR)) bpm")) {
-            ForEach(0..<5, id: \.self) { i in
-                HStack {
-                    RoundedRectangle(cornerRadius: 3).fill(Palette.zones[i]).frame(width: 14, height: 14)
-                    Text(hrZones[i].name).font(.subheadline)
-                    Text("\(Int(hrZones[i].lo * model.profile.maxHR))+ · \(hrZones[i].note)").font(.caption).foregroundStyle(.secondary)
-                    Spacer()
-                    Text(Fmt.hm(mins[i])).font(.subheadline).monospacedDigit()
+        for p in pts { if let h = p.hr { let z = zoneIndex(h, maxHR: model.profile.maxHR, rest: model.profile.restingHR); if z >= 0 { mins[z] += 5 } } }
+        let total = max(1, mins.reduce(0, +))
+        return Card(title: tr("Время в пульсовых зонах", "Time in HR zones"),
+                    subtitle: HRZoneSettings.useManual ? tr("Свои зоны, уд/мин", "Custom zones, bpm") : tr("Как в Apple Watch, уд/мин", "Like Apple Watch, bpm")) {
+            VStack(spacing: 8) {
+                ForEach(0..<5, id: \.self) { i in
+                    ZoneRow(index: i, minutes: mins[i], total: total, maxHR: model.profile.maxHR, rest: model.profile.restingHR)
                 }
             }
         }
