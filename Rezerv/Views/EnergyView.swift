@@ -73,7 +73,7 @@ struct EnergyView: View {
                     BarMark(x: .value("Ед.", item.1), y: .value("Источник", item.0))
                         .foregroundStyle(item.1 >= 0 ? Palette.rest : Palette.high)
                         .annotation(position: item.1 >= 0 ? .trailing : .leading) {
-                            Text(Fmt.signed(item.1)).font(.caption2).foregroundStyle(.secondary)
+                            Text(Fmt.signed(item.1)).font(.caption2).fontWeight(.semibold).foregroundStyle(item.1 >= 0 ? Palette.rest : Palette.high)
                         }
                 }
             }
