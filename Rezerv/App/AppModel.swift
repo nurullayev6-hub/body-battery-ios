@@ -118,6 +118,7 @@ final class AppModel: ObservableObject {
         let today = Calendar.current.startOfDay(for: now)
         do {
             let hs = HealthService.shared
+            if hs.needsNewAuthorization && !background { try? await hs.requestAuthorization() }
             // Профиль (возраст, вес, пульс покоя, макс. пульс) меняется медленно — раз в день достаточно
             if force || profileDay != today {
                 autoProfile = await hs.loadProfile(now: now)
@@ -146,6 +147,8 @@ final class AppModel: ObservableObject {
                 }
                 historyLoading = false
             }
+            // История грузится раз в день, а шаги, дистанция и этажи за неделю — свежие из недельной выборки
+            if var h = history { freshenActivity(&h, from: r); history = h }
             await recomputeTrainingAsync()
             // GitHub отправляется только кнопкой в настройках
             await CloudSync.sync(self)
@@ -173,6 +176,28 @@ final class AppModel: ObservableObject {
     func recomputeTraining() {
         guard let history else { return }
         report = TrainingEngine.compute(patched(history), runs: raw?.allWorkouts ?? [], profile: profile, vo2: currentVO2)
+    }
+
+    /// Шаги, дистанция и этажи последних 8 дней из недельной выборки (она обновляется при каждом обновлении)
+    private func freshenActivity(_ h: inout TrainingHistory, from raw: RawData) {
+        let cal = Calendar.current
+        for k in 0..<raw.days {
+            let d = raw.base.addingTimeInterval(TimeInterval(k * 86400))
+            guard let i = h.days.lastIndex(where: { cal.isDate($0.date, inSameDayAs: d) }) else { continue }
+            let s0 = k * 288, h0 = k * 24
+            if raw.steps.count >= s0 + 288 {
+                let v = raw.steps[s0..<(s0 + 288)].reduce(0, +)
+                if v > 0 { h.days[i].steps = v }
+            }
+            if raw.hourDistance.count >= h0 + 24 {
+                let v = raw.hourDistance[h0..<(h0 + 24)].reduce(0, +)
+                if v > 0 { h.days[i].distance = v }
+            }
+            if raw.hourFlights.count >= h0 + 24 {
+                let v = raw.hourFlights[h0..<(h0 + 24)].reduce(0, +)
+                if v > 0 { h.days[i].flights = v }
+            }
+        }
     }
 
     /// То же, что recompute(), но тяжёлые расчёты идут не в главном потоке, чтобы экран не подтормаживал

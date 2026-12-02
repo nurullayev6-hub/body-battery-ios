@@ -20,6 +20,7 @@ final class HealthService {
     let vo2max = HKQuantityType(.vo2Max)
     let distanceRun = HKQuantityType(.distanceWalkingRunning)
     let distanceBike = HKQuantityType(.distanceCycling)
+    let flights = HKQuantityType(.flightsClimbed)
     let bodyMass = HKQuantityType(.bodyMass)
     let activeEnergy = HKQuantityType(.activeEnergyBurned)
     let hrRecovery = HKQuantityType(.heartRateRecoveryOneMinute)
@@ -27,7 +28,7 @@ final class HealthService {
 
     var readTypes: Set<HKObjectType> {
         [heartRate, hrv, restingHR, steps, respiratory, spo2, vo2max, distanceRun, distanceBike, bodyMass,
-         activeEnergy, hrRecovery, sleep, HKObjectType.workoutType(), HKSeriesType.workoutRoute(),
+         activeEnergy, hrRecovery, sleep, flights, HKObjectType.workoutType(), HKSeriesType.workoutRoute(),
          HKCharacteristicType(.dateOfBirth), HKCharacteristicType(.biologicalSex)]
     }
 
@@ -38,7 +39,13 @@ final class HealthService {
 
     func requestAuthorization() async throws {
         try await store.requestAuthorization(toShare: [], read: readTypes)
+        UserDefaults.standard.set(Self.authVersion, forKey: "authVersion")
     }
+
+    /// Номер набора типов данных. Когда добавляем новый тип (например, этажи), увеличиваем —
+    /// и приложение один раз заново спросит доступ к новому пункту.
+    static let authVersion = 2
+    var needsNewAuthorization: Bool { UserDefaults.standard.integer(forKey: "authVersion") < Self.authVersion }
 
     /// Фоновая доставка: iOS будит приложение, когда в Здоровье появляются новые данные.
     /// Пульс сюда не входит: часы пишут его каждые несколько минут, и приложение просыпалось бы слишком часто.
@@ -205,6 +212,8 @@ final class HealthService {
         async let spoS = quantitySamples(spo2, base, now)
         async let rhrStats = statistics(restingHR, base, now, every: DateComponents(day: 1), options: .discreteAverage)
         async let vo2S = quantitySamples(vo2max, base.addingTimeInterval(-90 * 86400), now)
+        async let distStats = statistics(distanceRun, base, now, every: DateComponents(hour: 1), options: .cumulativeSum)
+        async let flightStats = statistics(flights, base, now, every: DateComponents(hour: 1), options: .cumulativeSum)
 
         // Пульс по 5-мин слотам
         let hrSamples = try await hrS
@@ -225,6 +234,16 @@ final class HealthService {
         for s in try await stepStats {
             let i = minute(s.startDate) / 5
             if i >= 0 && i < slots { stepSlots[i] = s.sumQuantity()?.doubleValue(for: .count()) ?? 0 }
+        }
+
+        var hourDist = [Double](repeating: 0, count: days * 24), hourFl = [Double](repeating: 0, count: days * 24)
+        for s in (try? await distStats) ?? [] {
+            let i = minute(s.startDate) / 60
+            if i >= 0 && i < hourDist.count { hourDist[i] = s.sumQuantity()?.doubleValue(for: .meter()) ?? 0 }
+        }
+        for s in (try? await flightStats) ?? [] {
+            let i = minute(s.startDate) / 60
+            if i >= 0 && i < hourFl.count { hourFl[i] = s.sumQuantity()?.doubleValue(for: .count()) ?? 0 }
         }
 
         let hrvVals = await hrvS.map { TimedValue(t: minute($0.date), value: $0.value) }
@@ -261,7 +280,8 @@ final class HealthService {
 
         return RawData(base: base, days: days, heartRate: hrSlots, steps: stepSlots, hrv: hrvVals, sleep: sleepSlots,
                        respiratory: respVals, spo2: spoVals, restingHR: rhr, sleepWindows: windows,
-                       workouts: week, allWorkouts: all, vo2Apple: vo2Vals)
+                       workouts: week, allWorkouts: all, vo2Apple: vo2Vals,
+                       hourDistance: hourDist, hourFlights: hourFl)
     }
 
     // MARK: История для аналитики нагрузки
@@ -280,6 +300,9 @@ final class HealthService {
         async let hrvS = hrvValues(dStart.addingTimeInterval(-6 * 3600), now)
         async let sleepS = categorySamples(sleep, dStart.addingTimeInterval(-6 * 3600), now)
         async let woS = workouts(wStart, now)
+        async let stepDay = statistics(steps, dStart, now, every: DateComponents(day: 1), options: .cumulativeSum)
+        async let distDay = statistics(distanceRun, dStart, now, every: DateComponents(day: 1), options: .cumulativeSum)
+        async let flDay = statistics(flights, dStart, now, every: DateComponents(day: 1), options: .cumulativeSum)
 
         var days = (0..<n).map { DailyHealth(date: cal.date(byAdding: .day, value: $0, to: dStart)!) }
         for s in try await rhrStats {
@@ -289,6 +312,20 @@ final class HealthService {
         for s in try await respStats {
             let k = dayIndex(s.startDate)
             if k >= 0 && k < n { days[k].resp = s.averageQuantity()?.doubleValue(for: bpm) }
+        }
+
+        // Шаги, дистанция ходьбы и бега, этажи (Здоровье само убирает дубли iPhone и часов)
+        for s in (try? await stepDay) ?? [] {
+            let k = dayIndex(s.startDate)
+            if k >= 0 && k < n, let v = s.sumQuantity()?.doubleValue(for: .count()) { days[k].steps = v }
+        }
+        for s in (try? await distDay) ?? [] {
+            let k = dayIndex(s.startDate)
+            if k >= 0 && k < n, let v = s.sumQuantity()?.doubleValue(for: .meter()) { days[k].distance = v }
+        }
+        for s in (try? await flDay) ?? [] {
+            let k = dayIndex(s.startDate)
+            if k >= 0 && k < n, let v = s.sumQuantity()?.doubleValue(for: .count()) { days[k].flights = v }
         }
 
         // Сон: сегменты сна относим к дню пробуждения (всё, что кончилось после 21:00, — к следующему дню)
