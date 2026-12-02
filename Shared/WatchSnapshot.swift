@@ -1,7 +1,7 @@
 import Foundation
 
-/// Готовые цифры, которые iPhone отправляет на часы. Часы ничего не считают и ничего не меряют сами —
-/// так приложение на часах почти не тратит батарею.
+/// Цифры для экранов и усложнений часов. Считает их сами часы (WatchCore); пока часы не посчитали,
+/// показываются цифры, присланные телефоном.
 struct WatchSnapshot: Codable, Equatable {
     struct Item: Codable, Equatable { var name: String; var value: Double }
     struct Part: Codable, Equatable { var name: String; var score: Double; var note: String }

@@ -137,10 +137,47 @@ struct ReadinessComplication: Widget {
     }
 }
 
+// MARK: - Значок: открывает Резерв
+
+struct LauncherComplicationView: View {
+    @Environment(\.widgetFamily) var family
+    let entry: RezervEntry
+
+    var body: some View {
+        switch family {
+        case .accessoryCorner:
+            Image(systemName: "bolt.fill")
+                .font(.system(size: 22, weight: .bold))
+                .foregroundStyle(WPal.hi)
+                .widgetLabel(entry.snap?.t("Резерв", "Reserve") ?? "Резерв")
+        default:
+            ZStack {
+                AccessoryWidgetBackground()
+                Image(systemName: "bolt.fill")
+                    .font(.system(size: 20, weight: .bold))
+                    .foregroundStyle(WPal.hi)
+            }
+        }
+    }
+}
+
+struct LauncherComplication: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "RezervLauncher", provider: RezervProvider()) { entry in
+            LauncherComplicationView(entry: entry)
+                .containerBackground(for: .widget) { Color.clear }
+        }
+        .configurationDisplayName("Открыть Резерв")
+        .description("Значок: нажмите, чтобы открыть Резерв")
+        .supportedFamilies([.accessoryCorner, .accessoryCircular])
+    }
+}
+
 @main
 struct RezervWidgetBundle: WidgetBundle {
     var body: some Widget {
         ReserveComplication()
         ReadinessComplication()
+        LauncherComplication()
     }
 }

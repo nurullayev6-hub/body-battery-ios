@@ -9,6 +9,9 @@ final class HealthService {
 
     static var isAvailable: Bool { HKHealthStore.isHealthDataAvailable() }
 
+    /// Маршрут тренировки (GPS) для карты. На часах не нужен — там карту не показываем.
+    var fetchRoutes = true
+
     // MARK: Типы данных
 
     let heartRate = HKQuantityType(.heartRate)
@@ -195,10 +198,11 @@ final class HealthService {
     // MARK: Неделя для движка
 
     /// Загружает 8 дней: день 0 — разгонный (для непрерывности уровня), 1…7 — отображаемая неделя, 7 — сегодня.
-    func loadWeek(now: Date, cache: WorkoutCache) async throws -> RawData {
+    /// Часы берут 2 дня (вчера и сегодня) и без пробежек за 90 дней.
+    func loadWeek(now: Date, cache: WorkoutCache, days: Int = 8, withRuns: Bool = true) async throws -> RawData {
         let cal = Calendar.current
-        let base = cal.date(byAdding: .day, value: -7, to: cal.startOfDay(for: now))!
-        let days = 8, slots = days * 288
+        let base = cal.date(byAdding: .day, value: -(days - 1), to: cal.startOfDay(for: now))!
+        let slots = days * 288
         func minute(_ d: Date) -> Int { Int((d.timeIntervalSince(base) / 60).rounded(.down)) }
 
         // Пульс: старые дни берём из кэша, из Здоровья читаем только то, чего в кэше нет
@@ -211,7 +215,7 @@ final class HealthService {
         async let respS = quantitySamples(respiratory, base, now)
         async let spoS = quantitySamples(spo2, base, now)
         async let rhrStats = statistics(restingHR, base, now, every: DateComponents(day: 1), options: .discreteAverage)
-        async let vo2S = quantitySamples(vo2max, base.addingTimeInterval(-90 * 86400), now)
+        async let vo2S = quantitySamples(vo2max, base.addingTimeInterval(withRuns ? -90 * 86400 : 0), now)
         async let distStats = statistics(distanceRun, base, now, every: DateComponents(hour: 1), options: .cumulativeSum)
         async let flightStats = statistics(flights, base, now, every: DateComponents(hour: 1), options: .cumulativeSum)
 
@@ -270,7 +274,7 @@ final class HealthService {
         }
         // Пробежки за 90 дней для VO2max
         let longAgo = base.addingTimeInterval(-83 * 86400)
-        let runs = try await workouts(longAgo, now).filter { $0.workoutActivityType == .running && $0.duration >= 15 * 60 }
+        let runs = withRuns ? try await workouts(longAgo, now).filter { $0.workoutActivityType == .running && $0.duration >= 15 * 60 } : []
         var all: [WorkoutRecord] = []
         for w in runs {
             if let r = week.first(where: { $0.id == w.uuid }) { all.append(r); continue }
@@ -287,12 +291,13 @@ final class HealthService {
     // MARK: История для аналитики нагрузки
 
     /// Год тренировок (поминутный пульс) и дневных показателей.
-    func loadHistory(now: Date, cache: LoadCache) async throws -> TrainingHistory {
+    func loadHistory(now: Date, cache: LoadCache, healthDays: Int = TrainingHistory.healthDays,
+                     workoutDays: Int = TrainingHistory.workoutDays) async throws -> TrainingHistory {
         let cal = Calendar.current
         let today = cal.startOfDay(for: now)
-        let wStart = cal.date(byAdding: .day, value: -(TrainingHistory.workoutDays - 1), to: today)!
-        let dStart = cal.date(byAdding: .day, value: -(TrainingHistory.healthDays - 1), to: today)!
-        let n = TrainingHistory.healthDays
+        let wStart = cal.date(byAdding: .day, value: -(workoutDays - 1), to: today)!
+        let dStart = cal.date(byAdding: .day, value: -(healthDays - 1), to: today)!
+        let n = healthDays
         func dayIndex(_ d: Date) -> Int { cal.dateComponents([.day], from: dStart, to: cal.startOfDay(for: d)).day ?? -1 }
 
         async let rhrStats = statistics(restingHR, dStart, now, every: DateComponents(day: 1), options: .discreteAverage)
@@ -533,7 +538,7 @@ final class HealthService {
         // Высота по маршруту часов (GPS + барометр): средняя за каждую минуту
         var ele = [Double?](repeating: nil, count: dur)
         var route: [RoutePoint]? = nil
-        if info.isRun || info.isWalk || info.isBike {
+        if fetchRoutes && (info.isRun || info.isWalk || info.isBike) {
             let locs = await routeLocations(w)
             // эскиз маршрута для карты: только точные точки, не больше ~400
             let good = locs.filter { $0.horizontalAccuracy >= 0 && $0.horizontalAccuracy < 50 }
