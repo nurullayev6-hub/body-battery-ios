@@ -25,7 +25,7 @@ struct HeartView: View {
             .background(Color(.systemGroupedBackground))
             .navigationTitle(tr("Пульс", "Heart"))
             .toolbar { SettingsButton() }
-            .refreshable { await model.refresh() }
+            .refreshable { await model.refresh(force: true) }
     }
 
     private var heartMini: String {

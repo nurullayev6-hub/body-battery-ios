@@ -8,8 +8,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         // Наблюдатели HealthKit должны запускаться при каждом старте, иначе фоновая доставка не работает
         if UserDefaults.standard.bool(forKey: "authorized") && HealthService.isAvailable {
-            HealthService.shared.startBackgroundObservers {
-                await AppModel.shared.refresh(background: true)
+            HealthService.shared.startBackgroundObservers { urgent in
+                await AppModel.shared.refresh(background: true, urgent: urgent)
             }
         }
         BGTaskScheduler.shared.register(forTaskWithIdentifier: Self.refreshTask, using: nil) { task in
@@ -23,7 +23,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 
     static func scheduleRefresh() {
         let r = BGAppRefreshTaskRequest(identifier: refreshTask)
-        r.earliestBeginDate = Date(timeIntervalSinceNow: 30 * 60)
+        r.earliestBeginDate = Date(timeIntervalSinceNow: 60 * 60)
         try? BGTaskScheduler.shared.submit(r)
     }
 }

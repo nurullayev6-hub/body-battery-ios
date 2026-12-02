@@ -37,7 +37,7 @@ struct TrendsView: View {
         .background(Color(.systemGroupedBackground))
         .navigationTitle(tr("Тренды", "Trends"))
         .toolbar { SettingsButton() }
-        .refreshable { await model.refresh() }
+        .refreshable { await model.refresh(force: true) }
     }
 
     private func sleepSchedule(_ rep: TrainingReport) -> some View {

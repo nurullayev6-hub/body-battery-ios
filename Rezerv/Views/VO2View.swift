@@ -21,7 +21,7 @@ struct VO2View: View {
             .background(Color(.systemGroupedBackground))
             .navigationTitle(tr("Прогресс", "Progress"))
             .toolbar { SettingsButton() }
-            .refreshable { await model.refresh() }
+            .refreshable { await model.refresh(force: true) }
     }
 
     private var appleLatest: Double? { model.raw?.vo2Apple.last?.value }

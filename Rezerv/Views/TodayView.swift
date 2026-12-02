@@ -31,7 +31,7 @@ struct TodayView: View {
         .background(Color(.systemGroupedBackground))
         .navigationTitle(tr("Сегодня", "Today"))
         .toolbar { SettingsButton() }
-        .refreshable { await model.refresh() }
+        .refreshable { await model.refresh(force: true) }
     }
 
     /// Уровень, с которым начался день: момент пробуждения, иначе первая точка суток

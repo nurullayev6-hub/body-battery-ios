@@ -70,6 +70,12 @@ final class AppModel: ObservableObject {
     private let cache = WorkoutCache()
     private let loadCache = LoadCache()
     private var refreshing = false
+    /// День, за который загружен профиль, и «ключ» загруженной истории (день + тренировки недели)
+    private var profileDay: Date?
+    private var historyKey: String?
+    /// В фоне обновляемся не чаще, чем раз в это время
+    static let backgroundInterval: TimeInterval = 50 * 60
+    private static let lastRefreshKey = "lastRefreshAt"
 
     init() {
         if !authorized { state = .needsAccess }
@@ -80,7 +86,7 @@ final class AppModel: ObservableObject {
         do {
             try await HealthService.shared.requestAuthorization()
             if !authorized {
-                HealthService.shared.startBackgroundObservers { await AppModel.shared.refresh(background: true) }
+                HealthService.shared.startBackgroundObservers { urgent in await AppModel.shared.refresh(background: true, urgent: urgent) }
             }
             authorized = true
             _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge])
@@ -99,15 +105,24 @@ final class AppModel: ObservableObject {
         recompute()
     }
 
-    func refresh(background: Bool = false) async {
+    /// `force` — ручное обновление (потянуть экран вниз): перечитать всё, включая историю и профиль.
+    /// `urgent` — новая тренировка или сон: обновиться сразу, даже если недавно уже обновлялись.
+    func refresh(background: Bool = false, force: Bool = false, urgent: Bool = false) async {
         guard authorized, !refreshing else { return }
+        let now = Date()
+        if background, !force, !urgent, let last = UserDefaults.standard.object(forKey: Self.lastRefreshKey) as? Date,
+           now.timeIntervalSince(last) < Self.backgroundInterval { return }
         refreshing = true
         defer { refreshing = false }
         if raw == nil { state = .loading }
-        let now = Date()
+        let today = Calendar.current.startOfDay(for: now)
         do {
             let hs = HealthService.shared
-            autoProfile = await hs.loadProfile(now: now)
+            // Профиль (возраст, вес, пульс покоя, макс. пульс) меняется медленно — раз в день достаточно
+            if force || profileDay != today {
+                autoProfile = await hs.loadProfile(now: now)
+                profileDay = today
+            }
             var p = autoProfile
             if overrideMaxHR > 0 { p.maxHR = overrideMaxHR }
             if overrideRestingHR > 0 { p.restingHR = overrideRestingHR }
@@ -116,17 +131,23 @@ final class AppModel: ObservableObject {
             let r = try await hs.loadWeek(now: now, cache: cache)
             raw = r
             endMinute = r.minute(now)
-            recompute()
+            await recomputeAsync()
             lastSync = now
+            UserDefaults.standard.set(now, forKey: Self.lastRefreshKey)
             state = .ready
             if background { notifyIfLow() }
-            historyLoading = history == nil
-            if let h = try? await hs.loadHistory(now: now, cache: loadCache) {
-                history = h
-                recomputeTraining()
+            // История за год: раз в день или когда появилась новая тренировка
+            let key = "\(Int(today.timeIntervalSince1970))|" + r.workouts.map(\.id.uuidString).joined(separator: ",")
+            if force || history == nil || historyKey != key {
+                historyLoading = history == nil
+                if let h = try? await hs.loadHistory(now: now, cache: loadCache) {
+                    history = h
+                    historyKey = key
+                }
+                historyLoading = false
             }
-            historyLoading = false
-            await GitHubSync.sync(self)
+            await recomputeTrainingAsync()
+            // GitHub отправляется только кнопкой в настройках
             await CloudSync.sync(self)
         } catch {
             if raw == nil { state = .failed(error.localizedDescription) }
@@ -152,6 +173,37 @@ final class AppModel: ObservableObject {
     func recomputeTraining() {
         guard let history else { return }
         report = TrainingEngine.compute(patched(history), runs: raw?.allWorkouts ?? [], profile: profile, vo2: currentVO2)
+    }
+
+    /// То же, что recompute(), но тяжёлые расчёты идут не в главном потоке, чтобы экран не подтормаживал
+    private func recomputeAsync() async {
+        guard let raw else { return }
+        let profile = self.profile, endMinute = self.endMinute
+        let out = await Task.detached(priority: .userInitiated) { () -> (EnergyResult, [(WorkoutRecord, WorkoutAnalysis)], [RunVO2]) in
+            let res = EnergyEngine.compute(raw, profile: profile, endMinute: endMinute)
+            let ws = raw.workouts
+                .filter { $0.start >= 1440 && $0.end <= endMinute }
+                .map { ($0, WorkoutEngine.analyze($0, profile: profile)) }
+                .reversed()
+            let rs = raw.allWorkouts.map { w in
+                let a = WorkoutEngine.analyze(w, profile: profile)
+                return RunVO2(workout: w, analysis: a, estimate: VO2Engine.estimate(w.stream, profile: profile))
+            }.sorted { $0.workout.start > $1.workout.start }
+            return (res, Array(ws), rs)
+        }.value
+        // профиль или данные могли смениться, пока шёл расчёт — тогда считаем как раньше
+        guard profile == self.profile, endMinute == self.endMinute else { recompute(); return }
+        result = out.0
+        workouts = out.1
+        runs = out.2
+        if let l = out.0.series.last?.level { UserDefaults.standard.set(l, forKey: "lastLevel") }
+    }
+
+    private func recomputeTrainingAsync() async {
+        guard let history else { return }
+        let h = patched(history), rs = raw?.allWorkouts ?? [], p = profile, v = currentVO2
+        let rep = await Task.detached(priority: .userInitiated) { TrainingEngine.compute(h, runs: rs, profile: p, vo2: v) }.value
+        if p == profile { report = rep } else { recomputeTraining() }
     }
 
     /// Дополняет последние дни истории данными недели (если долгая выборка что-то не вернула):

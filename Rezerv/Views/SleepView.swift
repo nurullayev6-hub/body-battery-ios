@@ -27,7 +27,7 @@ struct SleepView: View {
             .background(Color(.systemGroupedBackground))
             .navigationTitle(tr("Сон", "Sleep"))
             .toolbar { SettingsButton() }
-            .refreshable { await model.refresh() }
+            .refreshable { await model.refresh(force: true) }
     }
 
     private func score(_ n: Night) -> some View {

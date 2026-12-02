@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 import Security
 
 /// «Резерв Облако»: отправка данных Здоровья и рассчитанных метрик на сервер (Cloudflare Worker из папки cloud/),
@@ -16,7 +17,7 @@ enum CloudSync {
     private static let tokenAccount = "rezerv-cloud-token"
     private static let inviteKey = "cloudInvite"
     private static let registeredKey = "cloudRegistered"
-    static let minInterval: TimeInterval = 15 * 60
+    static let minInterval: TimeInterval = 60 * 60
     static let fullInterval: TimeInterval = 12 * 3600
     static let recentDays = 10
 
@@ -178,6 +179,9 @@ enum CloudSync {
         let lastFull = UserDefaults.standard.object(forKey: lastFullKey) as? Date
         let full = force || lastFull == nil || Date().timeIntervalSince(lastFull!) > fullInterval
         guard let p = CloudPayload.build(m, full: full, sentStreams: sentStreams) else { return }
+        // Если с прошлой отправки ничего не изменилось — не тратим сеть и батарею
+        let fp = fingerprint(p)
+        if !force, !full, let fp, fp == UserDefaults.standard.string(forKey: printKey) { return }
         do {
             var head: [String: Any] = p.meta
             head["profile"] = p.profile
@@ -191,6 +195,7 @@ enum CloudSync {
             }
             for c in p.details.chunked(2) { _ = try await send("/v1/ingest", body: ["details": c]) }
             if full { UserDefaults.standard.set(Date(), forKey: lastFullKey) }
+            if let fp { UserDefaults.standard.set(fp, forKey: printKey) }
             setStatus(tr("Отправлено: дней \(p.days.count), тренировок \(p.workouts.count)", "Sent: \(p.days.count) days, \(p.workouts.count) workouts"), ok: true)
         } catch {
             if let e = error as? SyncError, case .http(401, _) = e { isRegistered = false }
@@ -226,6 +231,19 @@ enum CloudSync {
             setStatus(tr("Ошибка истории: ", "History error: ") + error.localizedDescription, ok: false)
         }
         m.objectWillChange.send()
+    }
+
+    private static let printKey = "cloudPayloadPrint"
+
+    /// Отпечаток содержимого отправки (без меток времени отправки)
+    private static func fingerprint(_ p: CloudPayload) -> String? {
+        var st = p.status
+        st["generated"] = nil
+        let body: [String: Any] = ["profile": p.profile, "status": st, "days": p.days, "workouts": p.workouts,
+                                   "streams": p.streams.count, "details": p.details]
+        guard JSONSerialization.isValidJSONObject(body),
+              let d = try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys]) else { return nil }
+        return SHA256.hash(data: d).map { String(format: "%02x", $0) }.joined()
     }
 
     private static func setStatus(_ s: String, ok: Bool) {

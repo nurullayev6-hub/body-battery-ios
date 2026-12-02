@@ -27,7 +27,7 @@ struct WorkoutsView: View {
             }
             .navigationTitle(tr("Тренировки", "Workouts"))
             .toolbar { SettingsButton() }
-            .refreshable { await model.refresh() }
+            .refreshable { await model.refresh(force: true) }
     }
 }
 

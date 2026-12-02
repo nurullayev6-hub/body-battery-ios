@@ -99,7 +99,7 @@ struct SettingsView: View {
                 Text(parts.joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary)
                 Button {
                     refreshing = true
-                    Task { await model.refresh(); refreshing = false }
+                    Task { await model.refresh(force: true); refreshing = false }
                 } label: {
                     HStack(spacing: 6) {
                         if refreshing { ProgressView().controlSize(.small) }
@@ -304,7 +304,6 @@ struct AnalysisSyncSection: View {
     @EnvironmentObject var model: AppModel
     @State private var repo = GitHubSync.repo
     @State private var token = ""
-    @State private var auto = GitHubSync.auto
     @State private var busy = false
     @State private var note = ""
     @State private var shareURL: URL?
@@ -315,8 +314,6 @@ struct AnalysisSyncSection: View {
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
             SecureField(GitHubSync.token == nil ? tr("Токен GitHub", "GitHub token") : tr("Токен сохранён, ввести новый", "Token saved, enter a new one"), text: $token)
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
-            Toggle(tr("Отправлять автоматически", "Send automatically"), isOn: $auto)
-                .onChange(of: auto) { _, v in GitHubSync.auto = v }
             Button(tr("Сохранить и отправить сейчас", "Save and send now")) {
                 GitHubSync.repo = repo
                 if !token.isEmpty { GitHubSync.setToken(token); token = "" }
@@ -342,8 +339,8 @@ struct AnalysisSyncSection: View {
         } header: {
             Text(tr("Данные для анализа", "Data for analysis"))
         } footer: {
-            Text(tr("Резерв сам отправляет сводку и 5-минутные данные за 7 дней в ваш закрытый репозиторий GitHub, откуда их читает Claude. Токен хранится в Связке ключей iPhone и уходит только на api.github.com. В открытый репозиторий отправка запрещена.",
-                    "The app sends a summary and 5-minute data for 7 days to your private GitHub repository, where Claude reads it. The token is kept in the iPhone Keychain and is sent only to api.github.com. Sending to a public repository is blocked."))
+            Text(tr("По кнопке Резерв отправляет сводку и 5-минутные данные за 7 дней в ваш закрытый репозиторий GitHub. Сам, в фоне, он больше не отправляет: для Claude теперь есть «Резерв Облако». Токен хранится в Связке ключей iPhone и уходит только на api.github.com. В открытый репозиторий отправка запрещена.",
+                    "On tap, the app sends a summary and 5-minute data for 7 days to your private GitHub repository. It no longer sends in the background: Claude now uses Rezerv Cloud. The token is kept in the iPhone Keychain and is sent only to api.github.com. Sending to a public repository is blocked."))
         }
     }
 

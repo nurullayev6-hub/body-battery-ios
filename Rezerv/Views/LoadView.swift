@@ -32,7 +32,7 @@ struct LoadView: View {
         .background(Color(.systemGroupedBackground))
         .navigationTitle(tr("Нагрузка", "Training load"))
         .toolbar { SettingsButton() }
-        .refreshable { await model.refresh() }
+        .refreshable { await model.refresh(force: true) }
     }
 
     private var ctlColor: Color { Palette.accent }
