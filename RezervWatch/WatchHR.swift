@@ -10,7 +10,7 @@ final class WatchHR: ObservableObject {
     @Published private(set) var bpm: Int?
     @Published private(set) var at: Date?
 
-    private let store = HKHealthStore()
+    private let store = WatchHealth.store
     private let type = HKQuantityType(.heartRate)
     private var query: HKAnchoredObjectQuery?
     private var asked = false
@@ -29,11 +29,11 @@ final class WatchHR: ObservableObject {
     func start() {
         guard HKHealthStore.isHealthDataAvailable(), query == nil else { return }
         if asked { run(); return }
-        store.requestAuthorization(toShare: [], read: [type]) { [weak self] _, _ in
-            Task { @MainActor in
-                self?.asked = true
-                self?.run()
-            }
+        Task { @MainActor in
+            await WatchHealth.authorize()
+            self.asked = true
+            self.run()
+            WatchStore.shared.recompute()
         }
     }
 

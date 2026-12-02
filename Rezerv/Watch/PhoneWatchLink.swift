@@ -101,6 +101,9 @@ extension WatchSnapshot {
             return a < b ? raw.steps[a..<b].reduce(0, +) : 0
         }()
 
+        // До какого момента есть данные: дальше часы досчитают сами по своим замерам
+        let asOf: Date = sum.points.last(where: { $0.kind != .nodata }).map { m.date($0.m + 5) } ?? m.date(dayStart)
+
         return WatchSnapshot(
             generated: Date(), english: Lang.isEnglish,
             reserve: Int(sum.current.rounded()),
@@ -120,6 +123,9 @@ extension WatchSnapshot {
             hrMax: hrMax.map { Int($0.v.rounded()) }, hrMaxAt: hrMax.map { m.date($0.i * 5) },
             hrMin: hrMin.map { Int($0.v.rounded()) }, hrMinAt: hrMin.map { m.date($0.i * 5) },
             restingHR: raw.restingHR.count > 7 ? raw.restingHR[7].map { Int($0.rounded()) } : nil,
-            steps: Int(stepsToday.rounded()))
+            steps: Int(stepsToday.rounded()),
+            asOf: asOf, level: sum.current,
+            profRest: m.profile.restingHR, profReserve: m.profile.hrReserve, hrvBase: m.profile.hrvBaseline,
+            lastHRV: raw.hrv.last?.value)
     }
 }

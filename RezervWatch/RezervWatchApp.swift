@@ -14,7 +14,7 @@ struct RezervWatchApp: App {
             WatchRoot().environmentObject(store)
                 // пульс с часов читаем только пока приложение на экране
                 .onChange(of: phase, initial: true) { _, p in
-                    if p == .active { WatchHR.shared.start() } else { WatchHR.shared.stop() }
+                    if p == .active { WatchHR.shared.start(); WatchStore.shared.recompute() } else { WatchHR.shared.stop() }
                 }
         }
     }
@@ -23,6 +23,13 @@ struct RezervWatchApp: App {
 final class WatchDelegate: NSObject, WKApplicationDelegate {
     func applicationDidFinishLaunching() {
         WatchStore.shared.activate()
+        WatchStore.shared.recompute()
+        WatchDelegate.scheduleRefresh()
+    }
+
+    /// Пересчёт резерва на часах примерно раз в 30 минут, даже без телефона
+    static func scheduleRefresh() {
+        WKApplication.shared().scheduleBackgroundRefresh(withPreferredDate: Date().addingTimeInterval(30 * 60), userInfo: nil) { _ in }
     }
 
     /// iOS будит приложение на часах, когда пришли новые данные с телефона
@@ -31,6 +38,11 @@ final class WatchDelegate: NSObject, WKApplicationDelegate {
             if let t = task as? WKWatchConnectivityRefreshBackgroundTask {
                 WatchStore.shared.activate()
                 DispatchQueue.main.asyncAfter(deadline: .now() + 5) { t.setTaskCompletedWithSnapshot(false) }
+            } else if let t = task as? WKApplicationRefreshBackgroundTask {
+                WatchDelegate.scheduleRefresh()
+                WatchStore.shared.recompute {
+                    t.setTaskCompletedWithSnapshot(false)
+                }
             } else {
                 task.setTaskCompletedWithSnapshot(false)
             }
@@ -53,11 +65,30 @@ final class WatchStore: NSObject, ObservableObject, WCSessionDelegate {
     private func apply(_ dict: [String: Any]) {
         guard let data = dict[WatchSnapshot.contextKey] as? Data,
               let s = try? JSONDecoder().decode(WatchSnapshot.self, from: data) else { return }
-        if let old = WatchSnapshot.load(), old.generated > s.generated { return }
+        if let old = WatchSnapshot.loadBase() ?? WatchSnapshot.load(), old.generated > s.generated { return }
+        s.saveBase()
         s.save()
         DispatchQueue.main.async {
             if self.snap != s { self.snap = s }
             WidgetCenter.shared.reloadAllTimelines()
+        }
+        recompute()
+    }
+
+    /// Досчитать резерв на часах от последних цифр телефона по замерам самих часов
+    func recompute(_ done: (() -> Void)? = nil) {
+        guard let base = WatchSnapshot.loadBase() else { done?(); return }
+        Task {
+            let s = await WatchEngine.extend(base)
+            s.save()
+            await MainActor.run {
+                if self.snap != s {
+                    let changed = self.snap?.reserve != s.reserve
+                    self.snap = s
+                    if changed { WidgetCenter.shared.reloadAllTimelines() }
+                }
+                done?()
+            }
         }
     }
 

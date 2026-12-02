@@ -74,7 +74,7 @@ targets:
       properties:
         WKApplication: true
         RezervAppGroup: group.$(APP_BUNDLE_ID)
-        NSHealthShareUsageDescription: Резерв показывает на часах ваш пульс прямо с Apple Watch.
+        NSHealthShareUsageDescription: Резерв читает на часах пульс, шаги, сон и тренировки, чтобы считать резерв и без iPhone.
 
   RezervWidgets:
     type: app-extension
