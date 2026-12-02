@@ -95,6 +95,7 @@ struct MiniBar: View {
 
 struct ReserveScreen: View {
     let s: WatchSnapshot
+    @ObservedObject private var live = WatchHR.shared
 
     var body: some View {
         let col = WPal.level(s.reserve)
@@ -104,7 +105,7 @@ struct ReserveScreen: View {
                 HStack {
                     HStack(spacing: 3) {
                         Image(systemName: "heart.fill").font(.system(size: 10)).foregroundStyle(WPal.heart)
-                        Text(s.hrNow.map { "\($0)" } ?? "—").font(.system(size: 14, weight: .semibold, design: .rounded))
+                        Text(live.now(s).map { "\($0)" } ?? "—").font(.system(size: 14, weight: .semibold, design: .rounded))
                     }
                     Spacer()
                     HStack(spacing: 3) {
@@ -157,6 +158,7 @@ struct OverviewRow: View {
 
 struct OverviewScreen: View {
     let s: WatchSnapshot
+    @ObservedObject private var live = WatchHR.shared
 
     var body: some View {
         let col = WPal.level(s.reserve)
@@ -182,7 +184,7 @@ struct OverviewScreen: View {
                 OverviewRow(icon: "moon.fill", color: WPal.core, title: s.t("Сон", "Sleep"),
                             value: s.sleepMinutes.map { WFmt.hm($0) } ?? "—")
                 OverviewRow(icon: "heart.fill", color: WPal.heart, title: s.t("Пульс", "Heart rate"),
-                            value: (s.hrNow.map { "\($0)" } ?? "—") + (s.restingHR.map { s.t(" · покой ", " · rest ") + "\($0)" } ?? ""))
+                            value: (live.now(s).map { "\($0)" } ?? "—") + (s.restingHR.map { s.t(" · покой ", " · rest ") + "\($0)" } ?? ""))
                 OverviewRow(icon: "figure.walk", color: WPal.pace, title: s.t("Шаги", "Steps"), value: s.steps.map { "\($0)" } ?? "—")
 
                 Label9(text: s.t("Откуда пришло", "Where it came from")).padding(.top, 4)
@@ -388,6 +390,7 @@ struct DayHRChart: View {
 
 struct HeartScreen: View {
     let s: WatchSnapshot
+    @ObservedObject private var live = WatchHR.shared
 
     var body: some View {
         let cal = Calendar.current
@@ -396,8 +399,8 @@ struct HeartScreen: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
                     Image(systemName: "heart.fill").font(.system(size: 13)).foregroundStyle(WPal.heart)
-                    Text(s.hrNow.map { "\($0)" } ?? "—").font(.system(size: 34, weight: .bold, design: .rounded)).monospacedDigit()
-                    Text(s.t("уд/мин · ", "bpm · ") + WFmt.time(s.hrNowAt)).font(.system(size: 11)).foregroundStyle(WPal.muted)
+                    Text(live.now(s).map { "\($0)" } ?? "—").font(.system(size: 34, weight: .bold, design: .rounded)).monospacedDigit()
+                    Text(s.t("уд/мин · ", "bpm · ") + WFmt.time(live.nowAt(s))).font(.system(size: 11)).foregroundStyle(WPal.muted)
                 }
                 DayHRChart(values: s.hrDay, maxIndex: maxIdx).frame(height: 70)
                 HStack {

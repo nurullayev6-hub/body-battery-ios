@@ -7,10 +7,15 @@ import WidgetKit
 struct RezervWatchApp: App {
     @WKApplicationDelegateAdaptor(WatchDelegate.self) var delegate
     @StateObject private var store = WatchStore.shared
+    @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
         WindowGroup {
             WatchRoot().environmentObject(store)
+                // пульс с часов читаем только пока приложение на экране
+                .onChange(of: phase, initial: true) { _, p in
+                    if p == .active { WatchHR.shared.start() } else { WatchHR.shared.stop() }
+                }
         }
     }
 }
