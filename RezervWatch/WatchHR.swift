@@ -10,7 +10,7 @@ final class WatchHR: ObservableObject {
     @Published private(set) var bpm: Int?
     @Published private(set) var at: Date?
 
-    private let store = WatchHealth.store
+    private let store = HKHealthStore()
     private let type = HKQuantityType(.heartRate)
     private var query: HKAnchoredObjectQuery?
     private var asked = false
@@ -30,7 +30,8 @@ final class WatchHR: ObservableObject {
         guard HKHealthStore.isHealthDataAvailable(), query == nil else { return }
         if asked { run(); return }
         Task { @MainActor in
-            await WatchHealth.authorize()
+            // один запрос на всё, что нужно расчёту на часах (пульс, ВСР, сон, шаги, тренировки…)
+            try? await HealthService.shared.requestAuthorization()
             self.asked = true
             self.run()
             WatchStore.shared.recompute()

@@ -54,6 +54,10 @@ targets:
       - path: RezervWatch
       - path: WatchCommon
       - path: Shared
+      # общий с телефоном код расчёта и чтения Здоровья
+      - path: Rezerv/Engine
+      - path: Rezerv/Health
+      - path: Rezerv/App/L10n.swift
     dependencies:
       - target: RezervWidgets
         embed: true
@@ -74,7 +78,7 @@ targets:
       properties:
         WKApplication: true
         RezervAppGroup: group.$(APP_BUNDLE_ID)
-        NSHealthShareUsageDescription: Резерв читает на часах пульс, шаги, сон и тренировки, чтобы считать резерв и без iPhone.
+        NSHealthShareUsageDescription: Резерв читает на часах пульс, ВСР, сон, шаги и тренировки, чтобы считать резерв и готовность без iPhone.
 
   RezervWidgets:
     type: app-extension

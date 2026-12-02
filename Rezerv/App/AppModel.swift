@@ -258,6 +258,9 @@ final class AppModel: ObservableObject {
 
     // MARK: Удобные выборки
 
+    /// История с подставленными ночными значениями — то же, на чём считается готовность (для часов)
+    var historyForWatch: TrainingHistory? { history.map(patched) }
+
     func summary(day k: Int) -> DaySummary? {
         guard let s = result?.series else { return nil }
         return DaySummary.make(s, day: k)

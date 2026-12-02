@@ -27,7 +27,7 @@ final class WatchDelegate: NSObject, WKApplicationDelegate {
         WatchDelegate.scheduleRefresh()
     }
 
-    /// Пересчёт резерва на часах примерно раз в 30 минут, даже без телефона
+    /// Расчёт на часах примерно раз в 30 минут, даже без телефона
     static func scheduleRefresh() {
         WKApplication.shared().scheduleBackgroundRefresh(withPreferredDate: Date().addingTimeInterval(30 * 60), userInfo: nil) { _ in }
     }
@@ -63,31 +63,42 @@ final class WatchStore: NSObject, ObservableObject, WCSessionDelegate {
     }
 
     private func apply(_ dict: [String: Any]) {
-        guard let data = dict[WatchSnapshot.contextKey] as? Data,
-              let s = try? JSONDecoder().decode(WatchSnapshot.self, from: data) else { return }
-        if let old = WatchSnapshot.loadBase() ?? WatchSnapshot.load(), old.generated > s.generated { return }
-        s.saveBase()
-        s.save()
-        DispatchQueue.main.async {
-            if self.snap != s { self.snap = s }
-            WidgetCenter.shared.reloadAllTimelines()
+        if let b = dict[WatchBasis.contextKey] as? Data, let basis = try? JSONDecoder().decode(WatchBasis.self, from: b),
+           (WatchBasis.load()?.generated ?? .distantPast) <= basis.generated {
+            basis.save()
+        }
+        // Цифры телефона показываем, пока часы не посчитали сами (или если они новее)
+        if let data = dict[WatchSnapshot.contextKey] as? Data,
+           let s = try? JSONDecoder().decode(WatchSnapshot.self, from: data),
+           (WatchSnapshot.load()?.generated ?? .distantPast) < s.generated {
+            s.save()
+            DispatchQueue.main.async {
+                if self.snap != s { self.snap = s }
+                WidgetCenter.shared.reloadAllTimelines()
+            }
         }
         recompute()
     }
 
-    /// Досчитать резерв на часах от последних цифр телефона по замерам самих часов
+    private var running = false
+
+    /// Главный расчёт на часах: резерв, сон, готовность — по данным часов и базе с телефона
     func recompute(_ done: (() -> Void)? = nil) {
-        guard let base = WatchSnapshot.loadBase() else { done?(); return }
-        Task {
-            let s = await WatchEngine.extend(base)
-            s.save()
-            await MainActor.run {
-                if self.snap != s {
-                    let changed = self.snap?.reserve != s.reserve
-                    self.snap = s
-                    if changed { WidgetCenter.shared.reloadAllTimelines() }
+        DispatchQueue.main.async {
+            guard !self.running else { done?(); return }
+            self.running = true
+            Task.detached(priority: .utility) {
+                let s = await WatchCore.run(basis: WatchBasis.load())
+                s?.save()
+                await MainActor.run {
+                    self.running = false
+                    if let s, self.snap != s {
+                        let changed = self.snap?.reserve != s.reserve || self.snap?.readiness != s.readiness
+                        self.snap = s
+                        if changed { WidgetCenter.shared.reloadAllTimelines() }
+                    }
+                    done?()
                 }
-                done?()
             }
         }
     }

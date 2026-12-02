@@ -19,7 +19,9 @@ final class PhoneWatchLink: NSObject, WCSessionDelegate {
         let s = WCSession.default
         guard s.activationState == .activated, s.isPaired, s.isWatchAppInstalled else { return }
         guard let snap = WatchSnapshot.build(m), let data = try? JSONEncoder().encode(snap) else { return }
-        try? s.updateApplicationContext([WatchSnapshot.contextKey: data])
+        var ctx: [String: Any] = [WatchSnapshot.contextKey: data]
+        if let basis = WatchBasis.build(m), let b = try? JSONEncoder().encode(basis) { ctx[WatchBasis.contextKey] = b }
+        try? s.updateApplicationContext(ctx)
         // Усложнения на циферблате: у iOS ограниченный запас таких отправок в день, поэтому не чаще раза в 30 минут
         if s.isComplicationEnabled, s.remainingComplicationUserInfoTransfers > 0,
            Date().timeIntervalSince(lastComplicationPush ?? .distantPast) > 30 * 60 {
@@ -40,92 +42,28 @@ extension WatchSnapshot {
     /// Собирает цифры для часов из того, что уже посчитано на телефоне
     @MainActor
     static func build(_ m: AppModel) -> WatchSnapshot? {
-        guard let raw = m.raw, let sum = m.summary(day: 7) else { return nil }
-        let dayStart = 7 * 1440
+        guard let raw = m.raw, let res = m.result else { return nil }
+        return make(raw: raw, result: res, endMinute: m.endMinute, readiness: m.report?.readiness)
+    }
+}
 
-        // Резерв по часам: изменение уровня за каждый час
-        var prev = m.summary(day: 6)?.current ?? sum.points.first?.level ?? sum.current
-        var hourly = [Double](repeating: 0, count: 24)
-        var hoursDone = 0
-        for h in 0..<24 {
-            guard let last = sum.points.last(where: { ($0.m - dayStart) / 60 == h }) else { continue }
-            hourly[h] = (last.level - prev).rounded()
-            prev = last.level
-            hoursDone = h + 1
+extension WatchBasis {
+    /// База для расчёта на часах: профиль, дни для готовности, нагрузка, уровень резерва на полночь
+    @MainActor
+    static func build(_ m: AppModel) -> WatchBasis? {
+        guard let raw = m.raw, let res = m.result else { return nil }
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: Date())
+        let days = (m.historyForWatch?.days ?? []).filter { $0.date < today }.suffix(70)
+        let pmc = (m.report?.pmc ?? []).filter { $0.date < today }.suffix(42)
+            .map { WatchBasis.PMCDay(date: $0.date, load: $0.load, ctl: $0.ctl, atl: $0.atl) }
+        var levels: [WatchBasis.LevelMark] = []
+        for k in 1..<raw.days {
+            let idx = k * 288 - 1
+            guard idx < res.series.count else { break }
+            levels.append(WatchBasis.LevelMark(date: raw.date(k * 1440), level: res.series[idx].level))
         }
-        let gained = sum.bySource.filter { $0.1 >= 0.5 }.map { Item(name: $0.0, value: $0.1.rounded()) }
-        let lost = sum.bySource.filter { $0.1 <= -0.5 }.map { Item(name: $0.0, value: (-$0.1).rounded()) }
-
-        // Готовность
-        let rd = m.report?.readiness
-
-        // Сон прошлой ночи
-        var stages: [Item] = []
-        var hyp: [Seg] = []
-        let n = m.night(endingOn: 7)
-        if let n {
-            for st in [SleepStage.deep, .core, .rem, .awake] {
-                stages.append(Item(name: st.rawValue, value: Double(n.stages[st] ?? 0)))
-            }
-            for seg in n.segments {
-                let off = seg.m - n.start
-                if var last = hyp.last, last.stage == seg.stage.rawValue, last.start + last.length == off {
-                    last.length += 5
-                    hyp[hyp.count - 1] = last
-                } else {
-                    hyp.append(Seg(start: off, length: 5, stage: seg.stage.rawValue))
-                }
-            }
-        }
-
-        // Пульс сегодня: 5-минутные слоты → по 10 минут, максимум, минимум, последний замер
-        let s0 = dayStart / 5
-        let nowSlot = min(s0 + 287, m.endMinute / 5)
-        var hr10: [Double?] = []
-        var hrMax: (v: Double, i: Int)?
-        var hrMin: (v: Double, i: Int)?
-        var hrNow: (v: Double, i: Int)?
-        for j in 0..<144 {
-            var vals: [Double] = []
-            for i in [s0 + 2 * j, s0 + 2 * j + 1] where i < raw.heartRate.count && i <= nowSlot {
-                guard let v = raw.heartRate[i] else { continue }
-                vals.append(v)
-                if hrMax == nil || v > hrMax!.v { hrMax = (v, i) }
-                if hrMin == nil || v < hrMin!.v { hrMin = (v, i) }
-                hrNow = (v, i)
-            }
-            hr10.append(vals.isEmpty ? nil : vals.reduce(0, +) / Double(vals.count))
-        }
-        let stepsToday: Double = {
-            let a = s0, b = min(s0 + 288, raw.steps.count)
-            return a < b ? raw.steps[a..<b].reduce(0, +) : 0
-        }()
-
-        // До какого момента есть данные: дальше часы досчитают сами по своим замерам
-        let asOf: Date = sum.points.last(where: { $0.kind != .nodata }).map { m.date($0.m + 5) } ?? m.date(dayStart)
-
-        return WatchSnapshot(
-            generated: Date(), english: Lang.isEnglish,
-            reserve: Int(sum.current.rounded()),
-            charged: Int(sum.charged.rounded()),
-            spent: Int((-sum.drained).rounded()),
-            hourly: hourly, hoursDone: hoursDone,
-            gained: gained, lost: lost,
-            readiness: rd?.score, readinessTitle: rd?.title, readinessAdvice: rd?.advice,
-            readinessParts: (rd?.parts ?? []).map { Part(name: $0.name, score: $0.score, note: $0.note) },
-            sleepScore: n.map { $0.score }, sleepMinutes: n.map { $0.asleep },
-            bedtime: n.map { m.date($0.start) }, wake: n.map { m.date($0.end) },
-            stages: stages, hypnogram: hyp,
-            sleepHRV: n?.hrvAvg, sleepHRMin: n?.hrMin, sleepResp: n?.resp,
-            sleepCharge: n.map { Int($0.charge.rounded()) },
-            hrNow: hrNow.map { Int($0.v.rounded()) }, hrNowAt: hrNow.map { m.date($0.i * 5) },
-            hrDay: hr10,
-            hrMax: hrMax.map { Int($0.v.rounded()) }, hrMaxAt: hrMax.map { m.date($0.i * 5) },
-            hrMin: hrMin.map { Int($0.v.rounded()) }, hrMinAt: hrMin.map { m.date($0.i * 5) },
-            restingHR: raw.restingHR.count > 7 ? raw.restingHR[7].map { Int($0.rounded()) } : nil,
-            steps: Int(stepsToday.rounded()),
-            asOf: asOf, level: sum.current,
-            profRest: m.profile.restingHR, profReserve: m.profile.hrReserve, hrvBase: m.profile.hrvBaseline,
-            lastHRV: raw.hrv.last?.value)
+        return WatchBasis(generated: Date(), english: Lang.isEnglish, profile: m.profile,
+                          days: Array(days), pmc: Array(pmc), levels: levels)
     }
 }

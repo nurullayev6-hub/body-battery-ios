@@ -1,7 +1,7 @@
 import Foundation
 
-/// Готовые цифры, которые iPhone отправляет на часы. Без телефона часы досчитывают резерв сами
-/// от этой точки по своим замерам (WatchEngine), тяжёлые расчёты остаются на телефоне.
+/// Цифры для экранов и усложнений часов. Считает их сами часы (WatchCore); пока часы не посчитали,
+/// показываются цифры, присланные телефоном.
 struct WatchSnapshot: Codable, Equatable {
     struct Item: Codable, Equatable { var name: String; var value: Double }
     struct Part: Codable, Equatable { var name: String; var score: Double; var note: String }
@@ -49,23 +49,8 @@ struct WatchSnapshot: Codable, Equatable {
     var restingHR: Int?
     var steps: Int?
 
-    // База для расчёта на самих часах (когда телефона нет рядом).
-    // Часы продолжают считать резерв от этой точки по своим замерам и тем же формулам.
-    /// До какого момента телефон посчитал резерв по данным
-    var asOf: Date? = nil
-    /// Точный уровень резерва в момент asOf
-    var level: Double? = nil
-    var profRest: Double? = nil
-    var profReserve: Double? = nil
-    var hrvBase: Double? = nil
-    var lastHRV: Double? = nil
-    /// До какого момента часы досчитали сами (nil — цифры только с телефона)
-    var watchUntil: Date? = nil
-
     static let contextKey = "snap"
     static let storeKey = "watchSnapshot"
-    /// Последние цифры, пришедшие с телефона (от них часы считают дальше)
-    static let baseKey = "watchSnapshotBase"
 
     /// Общая папка приложения на часах и усложнений (имя группы приходит из Info.plist)
     static var appGroup: String? { Bundle.main.object(forInfoDictionaryKey: "RezervAppGroup") as? String }
@@ -74,17 +59,6 @@ struct WatchSnapshot: Codable, Equatable {
     static func load() -> WatchSnapshot? {
         let d = sharedDefaults?.data(forKey: storeKey) ?? UserDefaults.standard.data(forKey: storeKey)
         return d.flatMap { try? JSONDecoder().decode(WatchSnapshot.self, from: $0) }
-    }
-
-    static func loadBase() -> WatchSnapshot? {
-        let d = sharedDefaults?.data(forKey: baseKey) ?? UserDefaults.standard.data(forKey: baseKey)
-        return d.flatMap { try? JSONDecoder().decode(WatchSnapshot.self, from: $0) }
-    }
-
-    func saveBase() {
-        guard let d = try? JSONEncoder().encode(self) else { return }
-        WatchSnapshot.sharedDefaults?.set(d, forKey: WatchSnapshot.baseKey)
-        UserDefaults.standard.set(d, forKey: WatchSnapshot.baseKey)
     }
 
     func save() {
