@@ -7,17 +7,23 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
+    # Bundle ID приложения. Часы и усложнения получают свои ID от него: <ID>.watchkitapp и <ID>.watchkitapp.widgets
+    APP_BUNDLE_ID: app.rezerv.ios
     MARKETING_VERSION: "1.0"
-    CURRENT_PROJECT_VERSION: "9"
+    CURRENT_PROJECT_VERSION: "10"
 targets:
   Rezerv:
     type: application
     platform: iOS
     sources:
       - path: Rezerv
+      - path: Shared
+    dependencies:
+      - target: RezervWatch
+        embed: true
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: app.rezerv.ios
+        PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID)
         PRODUCT_NAME: Rezerv
         TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGN_ENTITLEMENTS: Rezerv/Resources/Rezerv.entitlements
@@ -39,3 +45,56 @@ targets:
         BGTaskSchedulerPermittedIdentifiers: [app.rezerv.refresh]
         UIRequiredDeviceCapabilities: [healthkit]
         ITSAppUsesNonExemptEncryption: false
+
+  RezervWatch:
+    type: application
+    platform: watchOS
+    deploymentTarget: "10.0"
+    sources:
+      - path: RezervWatch
+      - path: WatchCommon
+      - path: Shared
+    dependencies:
+      - target: RezervWidgets
+        embed: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID).watchkitapp
+        PRODUCT_NAME: RezervWatch
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Резерв
+        INFOPLIST_KEY_WKCompanionAppBundleIdentifier: $(APP_BUNDLE_ID)
+        INFOPLIST_KEY_WKRunsIndependentlyOfCompanionApp: NO
+        CODE_SIGN_ENTITLEMENTS: RezervWatch/RezervWatch.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        TARGETED_DEVICE_FAMILY: "4"
+        SKIP_INSTALL: YES
+    info:
+      path: RezervWatch/Info.plist
+      properties:
+        WKApplication: true
+        RezervAppGroup: group.$(APP_BUNDLE_ID)
+
+  RezervWidgets:
+    type: app-extension
+    platform: watchOS
+    deploymentTarget: "10.0"
+    sources:
+      - path: RezervWidgets
+      - path: WatchCommon
+      - path: Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID).watchkitapp.widgets
+        PRODUCT_NAME: RezervWidgets
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Резерв
+        CODE_SIGN_ENTITLEMENTS: RezervWidgets/RezervWidgets.entitlements
+        TARGETED_DEVICE_FAMILY: "4"
+        SKIP_INSTALL: YES
+    info:
+      path: RezervWidgets/Info.plist
+      properties:
+        RezervAppGroup: group.$(APP_BUNDLE_ID)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension

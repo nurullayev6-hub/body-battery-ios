@@ -38,12 +38,15 @@ jobs:
         run: |
           set -o pipefail
           xcodebuild -project Rezerv.xcodeproj -scheme Rezerv -configuration Release \
-            -sdk iphoneos -destination 'generic/platform=iOS' \
+            -destination 'generic/platform=iOS' \
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             build | tee build.log | grep -E "error|warning: .*Rezerv|BUILD" || true
           grep -q "BUILD SUCCEEDED" build.log
           test -d build/Build/Products/Release-iphoneos/Rezerv.app
+          # приложение для часов и усложнения должны лежать внутри iOS-приложения
+          test -d build/Build/Products/Release-iphoneos/Rezerv.app/Watch/RezervWatch.app
+          test -d build/Build/Products/Release-iphoneos/Rezerv.app/Watch/RezervWatch.app/PlugIns/RezervWidgets.appex
 
       - name: Package IPA (with entitlements)
         run: |

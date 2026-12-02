@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
                 await AppModel.shared.refresh(background: true, urgent: urgent)
             }
         }
+        PhoneWatchLink.shared.activate()
         BGTaskScheduler.shared.register(forTaskWithIdentifier: Self.refreshTask, using: nil) { task in
             Self.scheduleRefresh()
             let work = Task { await AppModel.shared.refresh(background: true); task.setTaskCompleted(success: true) }
