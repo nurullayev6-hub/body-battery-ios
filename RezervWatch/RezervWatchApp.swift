@@ -69,9 +69,12 @@ final class WatchStore: NSObject, ObservableObject, WCSessionDelegate {
 
 struct WatchRoot: View {
     @EnvironmentObject var store: WatchStore
+    @Environment(\.isLuminanceReduced) private var dimmed
 
     var body: some View {
-        if let s = store.snap {
+        if dimmed {
+            AlwaysOnScreen(english: store.snap?.english ?? false)
+        } else if let s = store.snap {
             TabView {
                 ReserveScreen(s: s)
                 OverviewScreen(s: s)
@@ -89,5 +92,44 @@ struct WatchRoot: View {
             }
             .padding()
         }
+    }
+}
+
+/// Тусклый экран (Always On), когда рука опущена: только время без секунд и дата, приглушённо
+struct AlwaysOnScreen: View {
+    var english: Bool
+
+    var body: some View {
+        TimelineView(.everyMinute) { ctx in
+            VStack(alignment: .leading, spacing: 2) {
+                Text(dateText(ctx.date))
+                    .font(.system(size: 13, weight: .semibold))
+                    .tracking(0.8)
+                    .foregroundStyle(Color(white: 0.48))
+                Text(timeText(ctx.date))
+                    .font(.system(size: 64, weight: .medium, design: .rounded))
+                    .monospacedDigit()
+                    .minimumScaleFactor(0.6)
+                    .lineLimit(1)
+                    .foregroundStyle(Color(white: 0.66))
+                    .frame(maxWidth: .infinity, alignment: .center)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.horizontal, 6)
+            .background(Color.black)
+        }
+    }
+
+    private func timeText(_ d: Date) -> String {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        return f.string(from: d)
+    }
+
+    private func dateText(_ d: Date) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: english ? "en_US" : "ru_RU")
+        f.dateFormat = "EE d MMM"
+        return f.string(from: d).replacingOccurrences(of: ".", with: "").uppercased()
     }
 }
