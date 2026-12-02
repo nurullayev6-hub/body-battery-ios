@@ -29,7 +29,7 @@ struct EnergyView: View {
             .background(Color(.systemGroupedBackground))
             .navigationTitle(tr("Резерв", "Reserve"))
             .toolbar { SettingsButton() }
-            .refreshable { await model.refresh() }
+            .refreshable { await model.refresh(force: true) }
     }
 
     private func header(_ s: DaySummary) -> some View {

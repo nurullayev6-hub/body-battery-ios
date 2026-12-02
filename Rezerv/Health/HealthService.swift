@@ -48,16 +48,18 @@ final class HealthService {
     var needsNewAuthorization: Bool { UserDefaults.standard.integer(forKey: "authVersion") < Self.authVersion }
 
     /// Фоновая доставка: iOS будит приложение, когда в Здоровье появляются новые данные.
-    func startBackgroundObservers(onUpdate: @escaping @Sendable () async -> Void) {
+    /// Пульс сюда не входит: часы пишут его каждые несколько минут, и приложение просыпалось бы слишком часто.
+    func startBackgroundObservers(onUpdate: @escaping @Sendable (_ urgent: Bool) async -> Void) {
+        store.disableBackgroundDelivery(for: heartRate) { _, _ in }
         let types: [(HKSampleType, HKUpdateFrequency)] = [
             (HKObjectType.workoutType(), .immediate), (sleep, .immediate),
-            (heartRate, .hourly), (hrv, .hourly), (restingHR, .hourly),
+            (hrv, .hourly), (restingHR, .hourly),
         ]
         for (type, freq) in types {
             let q = HKObserverQuery(sampleType: type, predicate: nil) { _, completion, error in
                 guard error == nil else { completion(); return }
                 Task {
-                    await onUpdate()
+                    await onUpdate(freq == .immediate)
                     completion()
                 }
             }
@@ -199,7 +201,10 @@ final class HealthService {
         let days = 8, slots = days * 288
         func minute(_ d: Date) -> Int { Int((d.timeIntervalSince(base) / 60).rounded(.down)) }
 
-        async let hrS = quantitySamples(heartRate, base, now)
+        // Пульс: старые дни берём из кэша, из Здоровья читаем только то, чего в кэше нет
+        let hrCache = HRSlotCache.shared
+        let hrFrom = hrCache.readFrom(base: base)
+        async let hrS = quantitySamples(heartRate, hrFrom, now)
         async let stepStats = statistics(steps, base, now, every: DateComponents(minute: 5), options: .cumulativeSum)
         async let hrvS = hrvValues(base.addingTimeInterval(-43200), now)
         async let sleepS = categorySamples(sleep, base.addingTimeInterval(-43200), now)
@@ -218,7 +223,12 @@ final class HealthService {
             guard i >= 0 && i < slots else { continue }
             hrSum[i] += s.quantity.doubleValue(for: bpm); hrCnt[i] += 1
         }
-        let hrSlots: [Double?] = (0..<slots).map { hrCnt[$0] > 0 ? (hrSum[$0] / hrCnt[$0]).rounded() : nil }
+        var hrSlots: [Double?] = (0..<slots).map { hrCnt[$0] > 0 ? (hrSum[$0] / hrCnt[$0]).rounded() : nil }
+        let firstFresh = max(0, minute(hrFrom) / 5)
+        for i in 0..<min(firstFresh, slots) {
+            hrSlots[i] = hrCache.value(at: base.addingTimeInterval(TimeInterval(i * 300)))
+        }
+        hrCache.store(base: base, slots: hrSlots, stableUntil: now.addingTimeInterval(-HRSlotCache.settle))
 
         var stepSlots = [Double](repeating: 0, count: slots)
         for s in try await stepStats {
@@ -255,7 +265,8 @@ final class HealthService {
         let weekWorkouts = try await workouts(base, now)
         var week: [WorkoutRecord] = []
         for w in weekWorkouts where w.duration >= 180 {
-            week.append(try await record(for: w, minute: minute, cache: cache, hrSamples: hrSamples))
+            // пульс из общей выборки подходит, только если она покрывает всю тренировку
+            week.append(try await record(for: w, minute: minute, cache: cache, hrSamples: w.startDate >= hrFrom ? hrSamples : nil))
         }
         // Пробежки за 90 дней для VO2max
         let longAgo = base.addingTimeInterval(-83 * 86400)
@@ -614,6 +625,64 @@ struct WorkoutTypeInfo {
         case .cooldown: return .init(name: tr("Заминка", "Cooldown"), symbol: "figure.cooldown")
         default: return .init(name: tr("Тренировка", "Workout"), symbol: "figure.mixed.cardio")
         }
+    }
+}
+
+/// Кэш пульса по 5-минутным слотам за прошедшие дни.
+/// Часы досылают пульс на телефон с задержкой, поэтому в кэш попадает только то, что старше `settle`.
+final class HRSlotCache {
+    static let shared = HRSlotCache()
+    static let settle: TimeInterval = 26 * 3600
+
+    private struct Stored: Codable {
+        var from: Int = 0        // первый слот, который покрыт (номер 5-мин слота от 1970)
+        var until: Int = 0       // слот, с которого данных в кэше нет
+        var values: [Int: Double] = [:]
+    }
+    private var data = Stored()
+    private let lock = NSLock()
+    private let url: URL = {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("hr-slots-v1.json")
+    }()
+
+    init() {
+        if let d = try? Data(contentsOf: url), let v = try? JSONDecoder().decode(Stored.self, from: d) { data = v }
+    }
+
+    private static func slot(_ d: Date) -> Int { Int((d.timeIntervalSince1970 / 300).rounded(.down)) }
+    private static func date(_ s: Int) -> Date { Date(timeIntervalSince1970: TimeInterval(s * 300)) }
+
+    /// С какого момента читать пульс из Здоровья
+    func readFrom(base: Date) -> Date {
+        lock.lock(); defer { lock.unlock() }
+        let b = Self.slot(base)
+        guard data.from <= b, data.until > b else { return base }
+        return Self.date(data.until)
+    }
+
+    func value(at d: Date) -> Double? {
+        lock.lock(); defer { lock.unlock() }
+        return data.values[Self.slot(d)]
+    }
+
+    /// Запоминает слоты недели, которые уже не изменятся
+    func store(base: Date, slots: [Double?], stableUntil: Date) {
+        lock.lock()
+        let b = Self.slot(base), limit = Self.slot(stableUntil)
+        guard limit > b else { lock.unlock(); return }
+        var v = data.values.filter { $0.key >= b && $0.key < limit }
+        for (i, x) in slots.enumerated() {
+            let s = b + i
+            guard s < limit else { break }
+            if let x { v[s] = x } else { v.removeValue(forKey: s) }
+        }
+        let changed = data.from != b || data.until != limit || v != data.values
+        data = Stored(from: b, until: limit, values: v)
+        let enc = changed ? try? JSONEncoder().encode(data) : nil
+        lock.unlock()
+        if let enc { try? enc.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) }
     }
 }
 
