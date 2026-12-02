@@ -150,6 +150,8 @@ final class AppModel: ObservableObject {
             // История грузится раз в день, а шаги, дистанция и этажи за неделю — свежие из недельной выборки
             if var h = history { freshenActivity(&h, from: r); history = h }
             await recomputeTrainingAsync()
+            // Готовые цифры — на часы
+            PhoneWatchLink.shared.send(self)
             // GitHub отправляется только кнопкой в настройках
             await CloudSync.sync(self)
         } catch {
