@@ -52,11 +52,12 @@ struct HeartView: View {
     private func hrvCard() -> some View {
         let k = model.selectedDay
         let from = k * 1440, to = from + 1440
-        let day = (model.raw?.hrv ?? []).filter { $0.t >= from - 360 && $0.t < to }
+        let day = (model.raw?.hrv ?? []).filter { $0.t >= from && $0.t < to }
+        let dayStart = model.date(from)
         let night = model.night(endingOn: k)?.hrvAvg
         let base = model.profile.hrvBaseline
         return Card(title: tr("Вариабельность пульса (HRV)", "Heart rate variability (HRV)"),
-                    subtitle: tr("SDNN по замерам Apple Watch, с 18:00 накануне", "SDNN from Apple Watch readings, since 6 PM the day before")) {
+                    subtitle: tr("SDNN по замерам Apple Watch, сутки 00:00–24:00", "SDNN from Apple Watch readings, 00:00–24:00")) {
             HStack {
                 Stat(label: tr("За ночь", "Overnight"), value: night.map { "\(Int($0.rounded()))" } ?? "—", unit: tr("мс", "ms"), color: Palette.sleep)
                 Stat(label: tr("За день", "Day average"), value: day.isEmpty ? "—" : "\(Int(mean(day.map(\.value)).rounded()))", unit: tr("мс", "ms"))
@@ -74,6 +75,8 @@ struct HeartView: View {
                     }
                     RuleMark(y: .value("Норма", base)).lineStyle(StrokeStyle(dash: [4])).foregroundStyle(.secondary)
                 }
+                .chartXScale(domain: dayStart...dayStart.addingTimeInterval(86400))
+                .chartXAxis { DayAxis.marks(dayStart) }
                 .frame(height: 140)
                 Text(tr("Замеров: \(day.count)", "Readings: \(day.count)")).font(.caption).foregroundStyle(.secondary)
             }
@@ -91,18 +94,26 @@ struct HeartView: View {
             return h.isEmpty ? nil : (k, mean(h), h.count * 5)
         }
         return Card(title: tr("Пульс по состояниям", "Heart rate by state")) {
-            Chart {
+            let top = max(1, rows.map(\.1).max() ?? 1)
+            VStack(spacing: 10) {
                 ForEach(rows, id: \.0) { r in
-                    BarMark(x: .value("Пульс", r.1), y: .value("Состояние", r.0.title))
-                        .foregroundStyle(Palette.kind(r.0))
-                        .cornerRadius(4)
-                        .annotation(position: .trailing) {
-                            Text("\(Int(r.1.rounded())) · \(Fmt.hm(r.2))").font(.caption2).foregroundStyle(.secondary)
+                    HStack(spacing: 8) {
+                        Text(r.0.title).font(.subheadline).lineLimit(1).minimumScaleFactor(0.8)
+                            .frame(width: 118, alignment: .leading)
+                        GeometryReader { g in
+                            RoundedRectangle(cornerRadius: 4).fill(Palette.kind(r.0))
+                                .frame(width: max(4, g.size.width * CGFloat(r.1 / top)), height: 12)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                         }
+                        .frame(height: 18)
+                        VStack(alignment: .trailing, spacing: 0) {
+                            Text("\(Int(r.1.rounded()))").font(.subheadline.weight(.bold)).monospacedDigit()
+                            Text(Fmt.hm(r.2)).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        .frame(width: 72, alignment: .trailing)
+                    }
                 }
             }
-            .chartXAxis(.hidden)
-            .frame(height: CGFloat(rows.count) * 34 + 10)
         }
     }
 
@@ -143,6 +154,8 @@ struct HeartDayChart: View {
     @State private var selected: Date?
 
     private func d(_ m: Int) -> Date { base.addingTimeInterval(TimeInterval(m * 60)) }
+    /// Полночь выбранного дня: ось всегда от 00:00 до 24:00
+    private var dayStart: Date { d(((pts.first?.m ?? 0) / 1440) * 1440) }
 
     var body: some View {
         let sel: EnergyPoint? = selected.flatMap { s in
@@ -172,12 +185,23 @@ struct HeartDayChart: View {
                     RuleMark(x: .value("Выбор", d(sel.m))).foregroundStyle(Color.secondary.opacity(0.35))
                 }
             }
-            .chartXAxis {
-                AxisMarks(values: .stride(by: .hour, count: 6)) { _ in AxisGridLine(); AxisValueLabel(format: .dateTime.hour()) }
-            }
+            .chartXScale(domain: dayStart...dayStart.addingTimeInterval(86400))
+            .chartXAxis { DayAxis.marks(dayStart) }
             .chartXSelection(value: $selected)
             .environment(\.locale, Fmt.loc)
             .frame(height: 200)
+        }
+    }
+}
+
+/// Ось X на полные сутки: 0, 6, 12, 18, 24
+enum DayAxis {
+    static func marks(_ start: Date) -> some AxisContent {
+        AxisMarks(values: (0...4).map { start.addingTimeInterval(Double($0) * 6 * 3600) }) { v in
+            AxisGridLine()
+            AxisValueLabel(anchor: .top) {
+                if let d = v.as(Date.self) { Text("\(Int((d.timeIntervalSince(start) / 3600).rounded()))") }
+            }
         }
     }
 }
