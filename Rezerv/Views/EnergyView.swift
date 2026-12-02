@@ -68,17 +68,31 @@ struct EnergyView: View {
 
     private func balance(_ s: DaySummary) -> some View {
         Card(title: tr("Откуда заряд и куда ушло", "Where energy came from and went"), subtitle: tr("Единицы резерва за день", "Reserve units for the day")) {
-            Chart {
-                ForEach(s.bySource, id: \.0) { item in
-                    BarMark(x: .value("Ед.", item.1), y: .value("Источник", item.0))
-                        .foregroundStyle(item.1 >= 0 ? Palette.rest : Palette.high)
-                        .annotation(position: item.1 >= 0 ? .trailing : .leading) {
-                            Text(Fmt.signed(item.1)).font(.caption2).fontWeight(.semibold).foregroundStyle(item.1 >= 0 ? Palette.rest : Palette.high)
+            let colors: [Color] = [Palette.sleep, Palette.rest, .gray, Palette.med, Palette.activity]
+            let names = [tr("Сон", "Sleep"), tr("Спокойный отдых", "Calm rest"), tr("Бодрствование", "Being awake"), tr("Стресс", "Stress"), tr("Движение", "Movement")]
+            let top = max(1, s.bySource.map { abs($0.1) }.max() ?? 1)
+            VStack(spacing: 10) {
+                ForEach(Array(s.bySource.enumerated()), id: \.offset) { i, item in
+                    HStack(spacing: 8) {
+                        Text(i < names.count ? names[i] : item.0).font(.subheadline).lineLimit(1).minimumScaleFactor(0.8)
+                            .frame(width: 124, alignment: .leading)
+                        GeometryReader { g in
+                            HStack(spacing: 0) {
+                                if item.1 < 0 { Spacer(minLength: 0) }
+                                RoundedRectangle(cornerRadius: 3)
+                                    .fill(i < colors.count ? colors[i] : .gray)
+                                    .frame(width: max(2, g.size.width * CGFloat(abs(item.1) / top)), height: 12)
+                                if item.1 >= 0 { Spacer(minLength: 0) }
+                            }
+                            .frame(maxHeight: .infinity)
                         }
+                        .frame(height: 18)
+                        Text(Fmt.signed(item.1)).font(.subheadline.weight(.bold)).monospacedDigit()
+                            .foregroundStyle(item.1 >= 0 ? Palette.rest : Palette.high)
+                            .frame(width: 40, alignment: .trailing)
+                    }
                 }
             }
-            .chartXAxis(.hidden)
-            .frame(height: 170)
         }
     }
 

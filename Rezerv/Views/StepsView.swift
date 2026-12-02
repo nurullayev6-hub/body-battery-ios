@@ -233,27 +233,25 @@ struct StepsHourChart: View {
                 Text(tr("За этот день шагов нет.", "No steps this day.")).font(.subheadline).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 80)
             } else {
+                let start = Calendar.current.startOfDay(for: day.date)
+                let hd: (Int) -> Date = { start.addingTimeInterval(Double($0) * 3600) }
                 Chart {
                     ForEach(day.hours, id: \.hour) { h in
-                        BarMark(x: .value("Час", h.hour), y: .value("Шаги", h.steps), width: .ratio(0.7))
+                        BarMark(x: .value("Час", hd(h.hour), unit: .hour), y: .value("Шаги", h.steps))
                             .foregroundStyle(Palette.steps.opacity(sel == nil || sel?.hour == h.hour ? 1 : 0.35))
                             .cornerRadius(2)
                     }
                 }
-                .chartXScale(domain: -0.5...23.5)
-                .chartXAxis {
-                    AxisMarks(values: [0, 6, 12, 18]) { v in
-                        AxisGridLine()
-                        AxisValueLabel { if let h = v.as(Int.self) { Text(String(format: "%02d", h)) } }
-                    }
-                }
+                .chartXScale(domain: start...start.addingTimeInterval(86400))
+                .chartXAxis { DayAxis.marks(start) }
                 .chartYAxis {
                     AxisMarks(position: .trailing) { v in
                         AxisGridLine()
                         AxisValueLabel { if let d = v.as(Double.self) { Text(Fmt.int(d)) } }
                     }
                 }
-                .chartXSelection(value: Binding(get: { selected }, set: { selected = $0.map { min(23, max(0, $0)) } }))
+                .chartXSelection(value: Binding(get: { selected.map(hd) },
+                                                set: { selected = $0.map { min(23, max(0, Int($0.timeIntervalSince(start) / 3600))) } }))
                 .frame(height: 170)
                 .sensoryFeedback(.selection, trigger: selected)
             }
