@@ -148,7 +148,8 @@ final class AppModel: ObservableObject {
                 historyLoading = false
             }
             // История грузится раз в день, а шаги, дистанция и этажи за неделю — свежие из недельной выборки
-            if var h = history { freshenActivity(&h, from: r); history = h }
+            // и сон последних ночей — из расчёта сна: история могла загрузиться посреди ночи, и сон в ней неполный
+            if var h = history { freshenActivity(&h, from: r); history = patched(h) }
             await recomputeTrainingAsync()
             // Готовые цифры — на часы
             PhoneWatchLink.shared.send(self)
@@ -246,12 +247,19 @@ final class AppModel: ObservableObject {
             let d = cal.startOfDay(for: dayDate(k))
             guard let i = h.days.lastIndex(where: { cal.isDate($0.date, inSameDayAs: d) }) else { continue }
             let n = night(endingOn: k)
-            if h.days[i].hrv == nil {
+            if let v = n?.hrvAvg { h.days[i].hrv = v }
+            else if h.days[i].hrv == nil {
                 let dayVals = raw.hrv.filter { $0.t >= k * 1440 && $0.t < (k + 1) * 1440 }.map(\.value)
-                h.days[i].hrv = n?.hrvAvg ?? (dayVals.isEmpty ? nil : mean(dayVals))
+                h.days[i].hrv = dayVals.isEmpty ? nil : mean(dayVals)
             }
             if h.days[i].rhr == nil, k < raw.restingHR.count { h.days[i].rhr = raw.restingHR[k] }
-            if h.days[i].sleepMin == nil, let n, n.asleep >= 60 { h.days[i].sleepMin = Double(n.asleep) }
+            // сон недели всегда берём из свежего расчёта: та же очистка, что и в истории, но без устаревания
+            if let n, n.asleep >= 60 {
+                h.days[i].sleepMin = Double(n.asleep)
+                let ref = k * 1440 - 360   // 18:00 накануне
+                h.days[i].sleepOnset = Double(n.fellAsleep - ref)
+                h.days[i].sleepWake = Double(n.wokeUp - ref)
+            }
         }
         return h
     }
@@ -272,7 +280,8 @@ final class AppModel: ObservableObject {
     }
 
     func dayDate(_ k: Int) -> Date {
-        (raw?.base ?? Calendar.current.startOfDay(for: Date())).addingTimeInterval(TimeInterval(k * 86400))
+        let base = raw?.base ?? Calendar.current.startOfDay(for: Date())
+        return Calendar.current.date(byAdding: .day, value: k, to: base) ?? base.addingTimeInterval(TimeInterval(k * 86400))
     }
 
     func date(_ minute: Int) -> Date { (raw?.base ?? Date()).addingTimeInterval(TimeInterval(minute * 60)) }

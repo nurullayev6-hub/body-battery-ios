@@ -38,6 +38,9 @@ struct SleepWindow: Equatable {
     var asleep: Int = 0
     var inBed: Int = 0
     var stages: [SleepStage: Int] = [:]
+    /// Точные засыпание и пробуждение, минуты от base (start/end округлены до 5 минут для слотов)
+    var from: Int? = nil
+    var to: Int? = nil
 }
 
 /// Поминутная точка тренировки (HKWorkout + HeartRate + Distance + StepCount)
@@ -172,6 +175,9 @@ struct Night {
 
     var start: Int { window.start }
     var end: Int { window.end }
+    /// Время засыпания и пробуждения с точностью до минуты — для подписей
+    var fellAsleep: Int { window.from ?? window.start }
+    var wokeUp: Int { window.to ?? window.end }
 }
 
 struct EnergyResult {

@@ -151,7 +151,7 @@ struct EnergyView: View {
             VStack(alignment: .leading, spacing: 12) {
                 if let n = night {
                     eventRow(icon: "moon.fill", color: Palette.sleep, title: tr("Сон ", "Sleep ") + Fmt.hm(n.asleep),
-                             detail: "\(Fmt.time(model.date(n.start)))–\(Fmt.time(model.date(n.end))), " + tr("оценка", "score") + " \(n.score)",
+                             detail: "\(Fmt.time(model.date(n.fellAsleep)))–\(Fmt.time(model.date(n.wokeUp))), " + tr("оценка", "score") + " \(n.score)",
                              delta: n.charge)
                 }
                 ForEach(wos) { w in

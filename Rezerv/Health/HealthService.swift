@@ -546,7 +546,8 @@ final class HealthService {
             let st = Int((s0 / 5).rounded(.down)) * 5, en = Int((e0 / 5).rounded(.up)) * 5
             let lat = c.firstAsleep.map { Int(($0.timeIntervalSince(c.start) / 60).rounded()) } ?? 0
             windows[k] = SleepWindow(start: st, end: en, latency: lat, asleep: c.asleepMin,
-                                     inBed: Int((e0 - s0).rounded()), stages: c.stages)
+                                     inBed: Int((e0 - s0).rounded()), stages: c.stages,
+                                     from: Int(s0.rounded()), to: Int(e0.rounded()))
         }
         return (out, windows)
     }
