@@ -102,7 +102,7 @@ enum WorkoutEngine {
         let pz = w.pauses ?? []
         /// Сколько секунд прошло «в движении» к моменту t (секунды от старта)
         func act(_ t: Double) -> Double {
-            t - pz.reduce(0) { $0 + max(0, min(t, $1[1]) - $1[0]) }
+            t - pz.reduce(0.0) { $0 + max(0, min(t, $1[1]) - $1[0]) }
         }
         // минута на паузе (больше половины минуты стоим) в пульс, зоны и нагрузку не идёт
         let paused = st.map { p in act(Double(p.t + 1) * 60) - act(Double(p.t) * 60) < 30 }
