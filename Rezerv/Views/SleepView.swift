@@ -47,7 +47,7 @@ struct SleepView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(n.score >= 85 ? tr("Отличный сон", "Excellent sleep") : n.score >= 70 ? tr("Хороший сон", "Good sleep") : n.score >= 55 ? tr("Средний сон", "Fair sleep") : tr("Слабый сон", "Poor sleep"))
                         .font(.title3.weight(.semibold))
-                    Text("\(Fmt.time(model.date(n.start)))–\(Fmt.time(model.date(n.end)))").foregroundStyle(.secondary)
+                    Text("\(Fmt.time(model.date(n.fellAsleep)))–\(Fmt.time(model.date(n.wokeUp)))").foregroundStyle(.secondary)
                     Text(tr("Сон ", "Sleep ") + Fmt.hm(n.asleep) + tr(", заряд ", ", charge ") + Fmt.signed(n.charge)).font(.footnote)
                 }
             }
@@ -215,7 +215,7 @@ struct Hypnogram: View {
                 } else {
                     Text(tr("ВО СНЕ", "ASLEEP")).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
                     Text(Fmt.hm(night.asleep)).font(.title2.weight(.semibold)).monospacedDigit()
-                    Text(Fmt.time(d(night.start)) + "–" + Fmt.time(d(night.end)) + tr(" · нажмите на график", " · touch the chart"))
+                    Text(Fmt.time(d(night.fellAsleep)) + "–" + Fmt.time(d(night.wokeUp)) + tr(" · нажмите на график", " · touch the chart"))
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }

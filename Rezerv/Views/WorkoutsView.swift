@@ -45,7 +45,7 @@ struct WorkoutRow: View {
             }
             Spacer()
             VStack(alignment: .trailing, spacing: 2) {
-                if a.dist > 300 { Text("\(Fmt.one(a.dist / 1000)) " + tr("км", "km")).font(.subheadline.weight(.semibold)) }
+                if a.dist > 300 { Text("\(Fmt.two(a.dist / 1000)) " + tr("км", "km")).font(.subheadline.weight(.semibold)) }
                 HStack(spacing: 4) {
                     Text(Fmt.hm(a.dur)).foregroundStyle(.secondary)
                     if a.avgHR > 0 {
@@ -155,7 +155,7 @@ struct WorkoutDetail: View {
                                 Stat(label: tr("Общее время", "Elapsed time"), value: workout.elapsed.map { Fmt.clock($0 / 60) } ?? "—")
                             }
                             GridRow {
-                                if a.dist > 300 { Stat(label: tr("Дистанция", "Distance"), value: Fmt.one(a.dist / 1000), unit: tr("км", "km")) }
+                                if a.dist > 300 { Stat(label: tr("Дистанция", "Distance"), value: Fmt.two(a.dist / 1000), unit: tr("км", "km")) }
                                 else { Stat(label: tr("Калории", "Calories"), value: "\(Int(a.kcal.rounded()))", unit: tr("ккал", "kcal")) }
                                 Stat(label: tr("Погода", "Weather"), value: weather ?? "—")
                             }

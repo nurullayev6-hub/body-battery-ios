@@ -104,7 +104,7 @@ enum AnalysisExport {
             }
             if let n = m.night(endingOn: k) {
                 d["sleep"] = [
-                    "start": iso(raw.date(n.start)), "end": iso(raw.date(n.end)),
+                    "start": iso(raw.date(n.fellAsleep)), "end": iso(raw.date(n.wokeUp)),
                     "inBedMin": n.inBed, "asleepMin": n.asleep, "latencyMin": n.window.latency,
                     "stagesMin": Dictionary(uniqueKeysWithValues: n.stages.map { ($0.key.rawValue, $0.value) }),
                     "efficiency": r1(n.efficiency * 100), "awakenings": n.awakenings,

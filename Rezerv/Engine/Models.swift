@@ -31,9 +31,16 @@ struct Profile: Codable, Equatable {
 }
 
 struct SleepWindow: Equatable {
-    var start: Int
-    var end: Int
+    var start: Int           // минуты от base, округлено вниз до 5
+    var end: Int             // округлено вверх до 5
     var latency: Int
+    /// Точные минуты по записям Здоровья (как в приложении «Здоровье»), без округления до 5-мин слотов
+    var asleep: Int = 0
+    var inBed: Int = 0
+    var stages: [SleepStage: Int] = [:]
+    /// Точные засыпание и пробуждение, минуты от base (start/end округлены до 5 минут для слотов)
+    var from: Int? = nil
+    var to: Int? = nil
 }
 
 /// Поминутная точка тренировки (HKWorkout + HeartRate + Distance + StepCount)
@@ -64,6 +71,7 @@ struct WorkoutRecord: Identifiable, Codable, Equatable {
     var tempC: Double? = nil         // погода из Здоровья: температура, °C
     var humidity: Double? = nil      // влажность, %
     var elapsed: Double? = nil       // общее время от старта до финиша с паузами, сек
+    var pauses: [[Double]]? = nil    // паузы, секунды от старта: [[начало, конец], …]
 
     var duration: Int { max(1, end - start) }
 }
@@ -167,6 +175,9 @@ struct Night {
 
     var start: Int { window.start }
     var end: Int { window.end }
+    /// Время засыпания и пробуждения с точностью до минуты — для подписей
+    var fellAsleep: Int { window.from ?? window.start }
+    var wokeUp: Int { window.to ?? window.end }
 }
 
 struct EnergyResult {
