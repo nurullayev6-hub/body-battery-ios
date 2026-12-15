@@ -86,7 +86,9 @@ enum EnergyEngine {
             for i in segs.indices where i > 0 {
                 if segs[i].stage == .awake && segs[i - 1].stage != .awake && segs[i].m >= w.start + w.latency { awakenings += 1 }
             }
-            let inBed = w.end - w.start
+            // точные минуты из записей Здоровья, если есть (5-мин слоты завышали сон на 5–15 минут)
+            if !w.stages.isEmpty { stages = w.stages.merging([.deep: 0, .core: 0, .rem: 0, .awake: 0]) { a, _ in a } }
+            let inBed = w.inBed > 0 ? w.inBed : w.end - w.start
             // спим только в слотах со стадией сна; пропуски без записи сном не считаем
             let asleep = (stages[.deep] ?? 0) + (stages[.core] ?? 0) + (stages[.rem] ?? 0)
             let rr = raw.respiratory.filter { $0.t >= w.start && $0.t < w.end }.map(\.value)

@@ -23,6 +23,7 @@ final class HealthService {
     let vo2max = HKQuantityType(.vo2Max)
     let distanceRun = HKQuantityType(.distanceWalkingRunning)
     let distanceBike = HKQuantityType(.distanceCycling)
+    let distanceSwim = HKQuantityType(.distanceSwimming)
     let flights = HKQuantityType(.flightsClimbed)
     let bodyMass = HKQuantityType(.bodyMass)
     let activeEnergy = HKQuantityType(.activeEnergyBurned)
@@ -30,7 +31,7 @@ final class HealthService {
     let sleep = HKCategoryType(.sleepAnalysis)
 
     var readTypes: Set<HKObjectType> {
-        [heartRate, hrv, restingHR, steps, respiratory, spo2, vo2max, distanceRun, distanceBike, bodyMass,
+        [heartRate, hrv, restingHR, steps, respiratory, spo2, vo2max, distanceRun, distanceBike, distanceSwim, bodyMass,
          activeEnergy, hrRecovery, sleep, flights, HKObjectType.workoutType(), HKSeriesType.workoutRoute(),
          HKCharacteristicType(.dateOfBirth), HKCharacteristicType(.biologicalSex)]
     }
@@ -47,7 +48,7 @@ final class HealthService {
 
     /// Номер набора типов данных. Когда добавляем новый тип (например, этажи), увеличиваем —
     /// и приложение один раз заново спросит доступ к новому пункту.
-    static let authVersion = 2
+    static let authVersion = 3
     var needsNewAuthorization: Bool { UserDefaults.standard.integer(forKey: "authVersion") < Self.authVersion }
 
     /// Фоновая доставка: iOS будит приложение, когда в Здоровье появляются новые данные.
@@ -124,6 +125,42 @@ final class HealthService {
             if !dup { kept.append(w) }
         }
         return kept.sorted { $0.startDate < $1.startDate }
+    }
+
+    /// Дистанция тренировки, которую показывают «Фитнес» и «Здоровье», м
+    static func officialDistance(_ w: HKWorkout) -> Double? {
+        let types: [HKQuantityType] = [HKQuantityType(.distanceWalkingRunning), HKQuantityType(.distanceCycling), HKQuantityType(.distanceSwimming)]
+        for t in types {
+            if let v = w.statistics(for: t)?.sumQuantity()?.doubleValue(for: .meter()), v > 0 { return v }
+        }
+        return w.totalDistance?.doubleValue(for: .meter())
+    }
+
+    /// Паузы тренировки (ручные и автопаузы), секунды от старта: [[начало, конец], …]
+    static func pauses(_ w: HKWorkout) -> [[Double]] {
+        let a = w.startDate, total = w.endDate.timeIntervalSince(a)
+        var out: [[Double]] = [], open: Double? = nil
+        for e in (w.workoutEvents ?? []).sorted(by: { $0.dateInterval.start < $1.dateInterval.start }) {
+            let t = e.dateInterval.start.timeIntervalSince(a)
+            switch e.type {
+            case .pause, .motionPaused: if open == nil { open = max(0, t) }
+            case .resume, .motionResumed:
+                if let o = open { if t > o { out.append([o, min(total, t)]) }; open = nil }
+            default: break
+            }
+        }
+        if let o = open, total > o { out.append([o, total]) }
+        return out
+    }
+
+    /// Секунда «времени в движении» для секунды от старта; nil — момент внутри паузы
+    static func activeSeconds(_ t: Double, pauses: [[Double]]) -> Double? {
+        var paused = 0.0
+        for p in pauses where p.count == 2 {
+            if t >= p[1] { paused += p[1] - p[0] }
+            else if t > p[0] { return nil }
+        }
+        return t - paused
     }
 
     /// Образцы одного источника: дистанцию и шаги пишут и iPhone, и часы, сумма двух источников удваивает скорость.
@@ -263,7 +300,7 @@ final class HealthService {
         }
 
         // Сон
-        let (sleepSlots, windows) = buildSleep(try await sleepS, minute: minute, slots: slots, days: days)
+        let (sleepSlots, windows) = buildSleep(try await sleepS, base: base, minute: minute, slots: slots, days: days)
 
         // Тренировки недели (пульс берём из уже загруженных образцов)
         let weekWorkouts = try await workouts(base, now)
@@ -333,36 +370,17 @@ final class HealthService {
             if k >= 0 && k < n, let v = s.sumQuantity()?.doubleValue(for: .count()) { days[k].flights = v }
         }
 
-        // Сон: сегменты сна относим к дню пробуждения (всё, что кончилось после 21:00, — к следующему дню)
-        let asleepValues = Set([HKCategoryValueSleepAnalysis.asleepDeep, .asleepCore, .asleepREM, .asleepUnspecified].map(\.rawValue))
-        let stagedValues = Set([HKCategoryValueSleepAnalysis.asleepDeep, .asleepCore, .asleepREM].map(\.rawValue))
-        var byDay: [Int: [HKCategorySample]] = [:]
-        for x in try await sleepS where asleepValues.contains(x.value) {
-            let k = dayIndex(x.endDate.addingTimeInterval(3 * 3600))
-            if k >= 0 && k < n { byDay[k, default: []].append(x) }
-        }
+        // Сон: та же очистка и те же ночи, что и на экране сна (ночь относится к дню пробуждения)
         var nightSpan: [Int: (Date, Date)] = [:]
-        for (k, list) in byDay {
-            let staged = list.contains { stagedValues.contains($0.value) }
-            let use = list.filter { !staged || $0.value != HKCategoryValueSleepAnalysis.asleepUnspecified.rawValue }
-                .map { ($0.startDate, $0.endDate) }.sorted { $0.0 < $1.0 }
-            // объединяем перекрытия, затем сессии с разрывом ≤ 90 минут
-            var sessions: [(s: Date, e: Date, asleep: Double)] = []
-            for (a, b) in use {
-                if var l = sessions.last, a.timeIntervalSince(l.e) <= 90 * 60 {
-                    let add = max(0, b.timeIntervalSince(max(a, l.e)))
-                    l.asleep += add / 60; l.e = max(l.e, b)
-                    sessions[sessions.count - 1] = l
-                } else {
-                    sessions.append((a, b, b.timeIntervalSince(a) / 60))
-                }
-            }
-            guard let main = sessions.max(by: { $0.asleep < $1.asleep }), main.asleep >= 60 else { continue }
-            days[k].sleepMin = main.asleep.rounded()
+        let sessions = Self.sleepSessions(Self.cleanSleep(try await sleepS))
+        for (day, main) in Self.mainSleepByDay(sessions) {
+            let k = dayIndex(day)
+            guard k >= 0 && k < n, main.asleepMin >= 60 else { continue }
+            days[k].sleepMin = Double(main.asleepMin)
             let ref = cal.date(byAdding: .hour, value: -6, to: days[k].date)!  // 18:00 накануне
-            days[k].sleepOnset = main.s.timeIntervalSince(ref) / 60
-            days[k].sleepWake = main.e.timeIntervalSince(ref) / 60
-            nightSpan[k] = (main.s, main.e)
+            days[k].sleepOnset = main.start.timeIntervalSince(ref) / 60
+            days[k].sleepWake = main.end.timeIntervalSince(ref) / 60
+            nightSpan[k] = (main.start, main.end)
         }
 
         // HRV: среднее за ночь, если были замеры во сне, иначе среднее за сутки
@@ -388,8 +406,11 @@ final class HealthService {
             let dur = max(1, Int((w.duration / 60).rounded()))
             let hrs = (try? await quantitySamples(heartRate, w.startDate, w.endDate)) ?? []
             var sum = [Double](repeating: 0, count: dur), cnt = [Double](repeating: 0, count: dur)
+            // минуты считаем по времени в движении: пульс во время пауз пропускаем, иначе конец тренировки обрезался
+            let pz = Self.pauses(w)
             for s in hrs {
-                let i = Int(s.startDate.timeIntervalSince(w.startDate) / 60)
+                guard let t = Self.activeSeconds(s.startDate.timeIntervalSince(w.startDate), pauses: pz) else { continue }
+                let i = Int(t / 60)
                 if i >= 0 && i < dur { sum[i] += s.quantity.doubleValue(for: bpm); cnt[i] += 1 }
             }
             var perMin = (0..<dur).map { cnt[$0] > 0 ? Int((sum[$0] / cnt[$0]).rounded()) : 0 }
@@ -399,8 +420,8 @@ final class HealthService {
                 if perMin[i] > 0 { last = perMin[i]; gap = 0 }
                 else if last > 0 && gap < 5 { perMin[i] = last; gap += 1 }
             }
-            let distType: HKQuantityType? = info.isRun || info.isWalk ? distanceRun : info.isBike ? distanceBike : nil
-            let dist = distType.flatMap { w.statistics(for: $0)?.sumQuantity()?.doubleValue(for: .meter()) } ?? 0
+            let hasDistance = info.isRun || info.isWalk || info.isBike || w.workoutActivityType == .swimming
+            let dist = hasDistance ? (Self.officialDistance(w) ?? 0) : 0
             let kcal = w.statistics(for: activeEnergy)?.sumQuantity()?.doubleValue(for: .kilocalorie())
             let r = LoadWorkout(id: w.uuid, start: w.startDate, minutes: dur, activity: w.workoutActivityType.rawValue,
                                 group: info.group, hr: perMin, distance: dist, kcal: kcal)
@@ -413,26 +434,98 @@ final class HealthService {
 
     // MARK: Сон
 
-    private func buildSleep(_ samples: [HKCategorySample], minute: (Date) -> Int, slots: Int, days: Int)
-        -> ([SleepStage?], [SleepWindow?]) {
-        func stage(_ v: Int) -> SleepStage? {
-            switch HKCategoryValueSleepAnalysis(rawValue: v) {
-            case .asleepDeep: return .deep
-            case .asleepCore, .asleepUnspecified: return .core
-            case .asleepREM: return .rem
-            case .awake: return .awake
-            default: return nil // inBed не используем
+    struct SleepSeg { var s: Date; var e: Date; var st: SleepStage }
+
+    struct SleepSession {
+        var start: Date
+        var end: Date
+        var segs: [SleepSeg]
+        /// Минуты по стадиям, округлённые как в «Здоровье»
+        var stages: [SleepStage: Int] {
+            var sec: [SleepStage: Double] = [:]
+            for g in segs { sec[g.st, default: 0] += g.e.timeIntervalSince(g.s) }
+            var out: [SleepStage: Int] = [.deep: 0, .core: 0, .rem: 0, .awake: 0]
+            for (k, v) in sec { out[k] = Int((v / 60).rounded()) }
+            return out
+        }
+        var asleepMin: Int { let st = stages; return (st[.deep] ?? 0) + (st[.core] ?? 0) + (st[.rem] ?? 0) }
+        var firstAsleep: Date? { segs.first { $0.st != .awake }?.s }
+    }
+
+    static func sleepStage(_ v: Int) -> SleepStage? {
+        switch HKCategoryValueSleepAnalysis(rawValue: v) {
+        case .asleepDeep: return .deep
+        case .asleepCore, .asleepUnspecified: return .core
+        case .asleepREM: return .rem
+        case .awake: return .awake
+        default: return nil // inBed не используем
+        }
+    }
+
+    /// Сегменты сна без перекрытий.
+    /// Сон пишут несколько источников (Apple Watch, iPhone, сторонние приложения), и их записи накладываются.
+    /// Берём лучший источник (со стадиями — Apple Watch), а записи других источников — только в те ночи,
+    /// где лучшего источника нет. Так сон не удваивается и «просто сон» не смешивается со стадиями.
+    static func cleanSleep(_ samples: [HKCategorySample]) -> [SleepSeg] {
+        let stagedRaw = Set([HKCategoryValueSleepAnalysis.asleepDeep, .asleepCore, .asleepREM].map(\.rawValue))
+        let usable = samples.filter { sleepStage($0.value) != nil && $0.endDate > $0.startDate }
+        let bySource = Dictionary(grouping: usable) { $0.sourceRevision.source.bundleIdentifier }
+        func rank(_ k: String) -> (Int, Double) {
+            let list = bySource[k] ?? []
+            return (list.filter { stagedRaw.contains($0.value) }.count,
+                    list.reduce(0) { $0 + $1.endDate.timeIntervalSince($1.startDate) })
+        }
+        let order = bySource.keys.sorted { rank($0) > rank($1) }
+        var out: [SleepSeg] = []
+        var spans: [(Date, Date)] = []   // ночи, уже покрытые лучшими источниками (с запасом в час)
+        for k in order {
+            let list = (bySource[k] ?? []).sorted { $0.startDate < $1.startDate }
+            var mine: [SleepSeg] = []
+            for x in list {
+                guard let st = sleepStage(x.value) else { continue }
+                if spans.contains(where: { x.startDate < $0.1 && x.endDate > $0.0 }) { continue }
+                var s = x.startDate
+                if let l = mine.last, s < l.e { s = l.e }   // перекрытие внутри одного источника
+                if x.endDate > s { mine.append(SleepSeg(s: s, e: x.endDate, st: st)) }
+            }
+            out += mine
+            spans = sleepSessions(out.sorted { $0.s < $1.s })
+                .map { ($0.start.addingTimeInterval(-3600), $0.end.addingTimeInterval(3600)) }
+        }
+        return out.sorted { $0.s < $1.s }
+    }
+
+    /// Сессии сна: сегменты с разрывом не больше 90 минут
+    static func sleepSessions(_ segs: [SleepSeg]) -> [SleepSession] {
+        var out: [SleepSession] = []
+        for g in segs {
+            if var l = out.last, g.s.timeIntervalSince(l.end) <= 90 * 60 {
+                l.end = max(l.end, g.e); l.segs.append(g)
+                out[out.count - 1] = l
+            } else {
+                out.append(SleepSession(start: g.s, end: g.e, segs: [g]))
             }
         }
-        // Если есть стадии (Apple Watch), игнорируем «просто сон» от других источников
-        let staged = samples.contains {
-            [HKCategoryValueSleepAnalysis.asleepDeep, .asleepCore, .asleepREM].map(\.rawValue).contains($0.value)
+        // сессии, где одно бодрствование, сном не считаем
+        return out.filter { x in x.segs.contains { $0.st != .awake } }
+    }
+
+    /// Главный сон каждого дня: сессия, закончившаяся с 21:00 накануне до 21:00 этого дня, с наибольшим сном
+    static func mainSleepByDay(_ sessions: [SleepSession]) -> [(day: Date, session: SleepSession)] {
+        let cal = Calendar.current
+        var best: [Date: SleepSession] = [:]
+        for x in sessions {
+            let day = cal.startOfDay(for: x.end.addingTimeInterval(3 * 3600))
+            if let b = best[day], b.asleepMin >= x.asleepMin { continue }
+            best[day] = x
         }
-        let segs: [(s: Int, e: Int, st: SleepStage)] = samples.compactMap { x in
-            guard let st = stage(x.value) else { return nil }
-            if staged && x.value == HKCategoryValueSleepAnalysis.asleepUnspecified.rawValue { return nil }
-            return (minute(x.startDate), minute(x.endDate), st)
-        }.sorted { $0.s < $1.s }
+        return best.map { (day: $0.key, session: $0.value) }.sorted { $0.day < $1.day }
+    }
+
+    private func buildSleep(_ samples: [HKCategorySample], base: Date, minute: (Date) -> Int, slots: Int, days: Int)
+        -> ([SleepStage?], [SleepWindow?]) {
+        let clean = Self.cleanSleep(samples)
+        let segs: [(s: Int, e: Int, st: SleepStage)] = clean.map { (minute($0.s), minute($0.e), $0.st) }
 
         // стадия слота — с наибольшим перекрытием
         var out = [SleepStage?](repeating: nil, count: slots)
@@ -445,20 +538,15 @@ final class HealthService {
                 if o >= 3 || out[i] == nil { out[i] = g.st }
             }
         }
-        // сессии: сегменты с разрывом ≤ 90 мин
-        var sess: [(start: Int, end: Int)] = []
-        for g in segs {
-            if let l = sess.last, g.s - l.end <= 90 { sess[sess.count - 1].end = max(l.end, g.e) }
-            else { sess.append((g.s, g.e)) }
-        }
-        var windows: [SleepWindow?] = []
-        for k in 0..<days {
-            let c = sess.filter { $0.end >= k * 1440 + 120 && $0.end <= k * 1440 + 15 * 60 }
-                .max { ($0.end - $0.start) < ($1.end - $1.start) }
-            guard let c else { windows.append(nil); continue }
-            let st = (c.start / 5) * 5, en = Int((Double(c.end) / 5).rounded(.up)) * 5
-            let firstAsleep = (max(0, st / 5)..<min(slots, en / 5)).first { out[$0] != nil && out[$0] != .awake }
-            windows.append(SleepWindow(start: st, end: en, latency: firstAsleep.map { $0 * 5 - st } ?? 0))
+        let cal = Calendar.current
+        var windows = [SleepWindow?](repeating: nil, count: days)
+        for (day, c) in Self.mainSleepByDay(Self.sleepSessions(clean)) {
+            guard let k = cal.dateComponents([.day], from: base, to: day).day, k >= 0, k < days, c.asleepMin >= 30 else { continue }
+            let s0 = c.start.timeIntervalSince(base) / 60, e0 = c.end.timeIntervalSince(base) / 60
+            let st = Int((s0 / 5).rounded(.down)) * 5, en = Int((e0 / 5).rounded(.up)) * 5
+            let lat = c.firstAsleep.map { Int(($0.timeIntervalSince(c.start) / 60).rounded()) } ?? 0
+            windows[k] = SleepWindow(start: st, end: en, latency: lat, asleep: c.asleepMin,
+                                     inBed: Int((e0 - s0).rounded()), stages: c.stages)
         }
         return (out, windows)
     }
@@ -489,8 +577,11 @@ final class HealthService {
             return cached
         }
         let info = WorkoutTypeInfo.of(w.workoutActivityType)
-        let dur = max(1, Int((w.duration / 60).rounded()))
         let a = w.startDate, b = w.endDate
+        // Поток идёт по настоящему времени от старта до финиша, с паузами.
+        // Раньше длина бралась по времени в движении, и после пауз конец тренировки (и её километры) обрезался.
+        let dur = max(1, Int((b.timeIntervalSince(a) / 60).rounded(.up)))
+        let pauses = Self.pauses(w)
 
         let hrs: [HKQuantitySample]
         if let hrSamples {
@@ -531,6 +622,21 @@ final class HealthService {
             cad = perMinute(Self.oneSource(try await quantitySamples(steps, a, b), prefer: src), unit: .count())
         } else if info.isBike {
             dist = perMinute(Self.oneSource(try await quantitySamples(distanceBike, a, b), prefer: w.sourceRevision.source), unit: .meter())
+        } else if w.workoutActivityType == .swimming {
+            dist = perMinute(Self.oneSource(try await quantitySamples(distanceSwim, a, b), prefer: w.sourceRevision.source), unit: .meter())
+        }
+        // Итог дистанции — как в «Фитнесе»/«Здоровье»: подгоняем поток под дистанцию самой тренировки
+        let hasDistance = info.isRun || info.isWalk || info.isBike || w.workoutActivityType == .swimming
+        if hasDistance, let official = Self.officialDistance(w), official > 0 {
+            let sum = dist.reduce(0, +)
+            if sum > 0 {
+                let k = official / sum
+                for i in dist.indices { dist[i] *= k }
+            } else {
+                // образцов нет (например, дорожка без часов): распределяем ровно по минутам без пауз
+                let active = (0..<dur).filter { i in !pauses.contains { $0[0] <= Double(i) * 60 && $0[1] >= Double(i + 1) * 60 } }
+                for i in active { dist[i] = official / Double(max(1, active.count)) }
+            }
         }
 
         let elevTotal = (w.metadata?[HKMetadataKeyElevationAscended] as? HKQuantity)?.doubleValue(for: .meter()) ?? 0
@@ -596,7 +702,7 @@ final class HealthService {
                               seconds: w.duration, route: route,
                               tempC: (w.metadata?[HKMetadataKeyWeatherTemperature] as? HKQuantity)?.doubleValue(for: .degreeCelsius()),
                               humidity: ((w.metadata?[HKMetadataKeyWeatherHumidity] as? HKQuantity)?.doubleValue(for: .percent())).map { $0 <= 1 ? $0 * 100 : $0 },
-                              elapsed: b.timeIntervalSince(a))
+                              elapsed: b.timeIntervalSince(a), pauses: pauses.isEmpty ? nil : pauses)
         // кэшируем только завершённые тренировки старше часа
         if b < Date().addingTimeInterval(-3600) { cache.put(r) }
         return r
@@ -698,7 +804,7 @@ final class WorkoutCache {
     private let url: URL = {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent("workouts-v5.json")
+        return dir.appendingPathComponent("workouts-v6.json")
     }()
 
     init() {
@@ -722,7 +828,7 @@ final class LoadCache {
     private let url: URL = {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent("loads-v2.json")
+        return dir.appendingPathComponent("loads-v3.json")
     }()
 
     init() {

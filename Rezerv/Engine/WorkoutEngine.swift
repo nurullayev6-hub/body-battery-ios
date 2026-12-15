@@ -99,10 +99,18 @@ struct WorkoutAnalysis {
 enum WorkoutEngine {
     static func analyze(_ w: WorkoutRecord, profile P: Profile) -> WorkoutAnalysis {
         let st = w.stream
-        let hrs = st.compactMap(\.hr)
+        let pz = w.pauses ?? []
+        /// Сколько секунд прошло «в движении» к моменту t (секунды от старта)
+        func act(_ t: Double) -> Double {
+            t - pz.reduce(0) { $0 + max(0, min(t, $1[1]) - $1[0]) }
+        }
+        // минута на паузе (больше половины минуты стоим) в пульс, зоны и нагрузку не идёт
+        let paused = st.map { p in act(Double(p.t + 1) * 60) - act(Double(p.t) * 60) < 30 }
+        let moving = st.indices.filter { !paused[$0] }.map { st[$0] }
+        let hrs = moving.compactMap(\.hr)
         var zones = [0, 0, 0, 0, 0]
         var trimp = 0.0, kcal = 0.0
-        for p in st {
+        for p in moving {
             guard let h = p.hr else { continue }
             let z = zoneIndex(h, maxHR: P.maxHR, rest: P.restingHR)
             if z >= 0 { zones[z] += 1 }
@@ -114,7 +122,7 @@ enum WorkoutEngine {
         var splits: [Split] = []
         if run {
             let hasEle = st.contains { $0.ele != nil }
-            let total = w.seconds ?? Double(st.count * 60)
+            let total = w.elapsed ?? w.seconds ?? Double(st.count * 60)
             /// Точная секунда, когда набралась дистанция d: внутри минуты считаем скорость ровной
             func timeAt(_ d: Double) -> Double {
                 guard let i = st.firstIndex(where: { $0.distance >= d }) else { return total }
@@ -125,10 +133,12 @@ enum WorkoutEngine {
             }
             func make(_ a: Int, _ b: Int, km: Double, meters: Double, partial: Bool, t0: Double, t1: Double) -> Split {
                 let seg = Array(st[a..<b])
-                let hr = seg.compactMap(\.hr)
-                var sp = Split(km: km, sec: max(1, t1 - t0) * 1000 / max(1, meters), hr: hr.isEmpty ? 0 : Int(mean(hr).rounded()), partial: partial)
+                let live = seg.filter { $0.t < paused.count && !paused[$0.t] }
+                let hr = (live.isEmpty ? seg : live).compactMap(\.hr)
+                // время отрезка без пауз (как в «Фитнесе»)
+                var sp = Split(km: km, sec: max(1, act(t1) - act(t0)) * 1000 / max(1, meters), hr: hr.isEmpty ? 0 : Int(mean(hr).rounded()), partial: partial)
                 sp.from = a; sp.to = b; sp.meters = meters
-                let cad = seg.map(\.cadence).filter { $0 > 0 }
+                let cad = (live.isEmpty ? seg : live).map(\.cadence).filter { $0 > 0 }
                 sp.cadence = cad.isEmpty ? 0 : Int(mean(cad).rounded())
                 let g0 = a > 0 ? st[a - 1].elevGain : 0
                 if hasEle {
@@ -162,10 +172,10 @@ enum WorkoutEngine {
         let effect = trimp < 25 ? tr("Восстановительная", "Recovery") : trimp < 55 ? tr("Поддерживающая", "Maintaining")
             : trimp < 100 ? tr("Развивающая", "Improving") : tr("Высокая нагрузка", "Highly demanding")
         let cad: Double
-        if !w.isBike { cad = st.reduce(0) { $0 + $1.cadence } / Double(max(1, st.count)) }
-        else { let c = st.map(\.cadence).filter { $0 > 0 }; cad = mean(c) }
-        let dur = st.count
-        let secs = w.seconds ?? Double(dur * 60)
+        if !w.isBike { cad = moving.reduce(0) { $0 + $1.cadence } / Double(max(1, moving.count)) }
+        else { let c = moving.map(\.cadence).filter { $0 > 0 }; cad = mean(c) }
+        let secs = w.seconds ?? Double(moving.count * 60)
+        let dur = max(1, Int((secs / 60).rounded()))
         return WorkoutAnalysis(
             stream: st, dur: dur, dist: dist, run: run, bike: w.isBike,
             avgHR: Int(mean(hrs).rounded()), maxHR: Int(hrs.max() ?? 0), zones: zones, trimp: trimp, kcal: kcal,
