@@ -174,7 +174,7 @@ struct VO2View: View {
                     VStack(alignment: .leading) {
                         Text(r.workout.startDate.formatted(.dateTime.day().month().locale(Fmt.loc)))
                             .font(.subheadline)
-                        Text("\(Fmt.one(r.analysis.dist / 1000)) " + tr("км", "km") + ", " + Fmt.hm(r.analysis.dur))
+                        Text("\(Fmt.two(r.analysis.dist / 1000)) " + tr("км", "km") + ", " + Fmt.hm(r.analysis.dur))
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
