@@ -518,7 +518,8 @@ struct HeartScreen: View {
     var body: some View {
         let cal = Calendar.current
         let maxIdx: Int? = s.hrMaxAt.map { (cal.component(.hour, from: $0) * 60 + cal.component(.minute, from: $0)) / 10 }
-        ScrollView {
+        // один экран, без прокрутки
+        VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
                     Image(systemName: "heart.fill").font(.system(size: 13)).foregroundStyle(WPal.heart)
@@ -551,6 +552,8 @@ struct HeartScreen: View {
                 .padding(.top, 6)
                 .overlay(alignment: .top) { Rectangle().fill(Color.white.opacity(0.1)).frame(height: 0.5) }
             }
+            Spacer(minLength: 0)
         }
+        .padding(.horizontal, 10)
     }
 }

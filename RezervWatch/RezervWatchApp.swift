@@ -129,7 +129,7 @@ struct WatchRoot: View {
                     OverviewScreen(s: s).contentMargins(.horizontal, 10, for: .scrollContent).backToReserve().tag(WatchPage.overview)
                     ReadinessScreen(s: s).contentMargins(.horizontal, 10, for: .scrollContent).backToReserve().tag(WatchPage.readiness)
                     SleepScreen(s: s).contentMargins(.horizontal, 10, for: .scrollContent).backToReserve().tag(WatchPage.sleep)
-                    HeartScreen(s: s).contentMargins(.horizontal, 10, for: .scrollContent).backToReserve().tag(WatchPage.heart)
+                    HeartScreen(s: s).backToReserve().tag(WatchPage.heart)
                     StepsScreen(s: s).tag(WatchPage.steps)
                 }
                 .tabViewStyle(.verticalPage)
