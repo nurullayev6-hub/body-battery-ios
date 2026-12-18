@@ -203,7 +203,7 @@ struct ReserveScreen: View {
                 .font(.system(size: 12, weight: .bold, design: .rounded))
                 .opens(.overview, go)
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 20)
         }
     }
 }
@@ -231,7 +231,7 @@ struct StepsScreen: View {
                 Text(s.t("вчера к этому часу ", "yesterday by now ") + WFmt.int(y)).font(.system(size: 10)).foregroundStyle(WPal.muted)
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 20)
         .backToReserve()
     }
 
