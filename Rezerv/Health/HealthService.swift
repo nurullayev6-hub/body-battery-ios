@@ -203,7 +203,15 @@ final class HealthService {
     // MARK: Профиль
 
     func loadProfile(now: Date) async -> Profile {
+        await loadProfileChecked(now: now) ?? Profile()
+    }
+
+    /// Профиль или nil, если Здоровье ничего не отдало (телефон заблокирован, фоновое обновление).
+    /// Раньше в таком случае возвращались значения по умолчанию (32 года, 78 кг, пульс покоя 56),
+    /// и весь день резерв, нагрузка и зоны считались по чужому профилю.
+    func loadProfileChecked(now: Date) async -> Profile? {
         var P = Profile()
+        var got = 0
         let cal = Calendar.current
         if let dob = try? store.dateOfBirthComponents(), let d = cal.date(from: dob) {
             P.age = cal.dateComponents([.year], from: d, to: now).year ?? P.age
@@ -213,23 +221,27 @@ final class HealthService {
         P.maxHR = tanaka
         if let w = try? await quantitySamples(bodyMass, now.addingTimeInterval(-365 * 86400), now).last {
             P.weight = w.quantity.doubleValue(for: .gramUnit(with: .kilo))
+            got += 1
         }
         let d30 = now.addingTimeInterval(-30 * 86400)
         if let r = try? await quantitySamples(restingHR, d30, now), !r.isEmpty {
             let v = r.map { $0.quantity.doubleValue(for: bpm) }.sorted()
             P.restingHR = v[v.count / 2].rounded()
+            got += 1
         }
         let h = await hrvValues(d30, now)
         if !h.isEmpty {
             P.hrvBaseline = (mean(h.map(\.value)) * 10).rounded() / 10
+            got += 1
         }
         // Макс. пульс: третий по величине дневной максимум за 180 дней (единичные выбросы датчика отбрасываем)
         if let s = try? await statistics(heartRate, now.addingTimeInterval(-180 * 86400), now,
                                          every: DateComponents(day: 1), options: .discreteMax) {
             let peaks = s.compactMap { $0.maximumQuantity()?.doubleValue(for: bpm) }.sorted(by: >)
             if peaks.count >= 3, peaks[2] >= tanaka - 15, peaks[2] <= 220 { P.maxHR = peaks[2].rounded() }
+            if !peaks.isEmpty { got += 1 }
         }
-        return P
+        return got > 0 ? P : nil
     }
 
     // MARK: Неделя для движка
@@ -383,15 +395,16 @@ final class HealthService {
             nightSpan[k] = (main.start, main.end)
         }
 
-        // HRV: среднее за ночь, если были замеры во сне, иначе среднее за сутки
+        // HRV: среднее за ночь, если были замеры во сне, иначе среднее утренних замеров
         var hrvNight: [Int: [Double]] = [:], hrvDay: [Int: [Double]] = [:]
         for s in await hrvS {
             let v = s.value
             let k = dayIndex(s.date.addingTimeInterval(3 * 3600))
             guard k >= 0 && k < n else { continue }
             if let sp = nightSpan[k], s.date >= sp.0, s.date <= sp.1 { hrvNight[k, default: []].append(v) }
+            // запасной вариант без ночных замеров — только утренние (до 10:00): дневные HRV скачут от кофе, работы и тренировок
             let kd = dayIndex(s.date)
-            if kd >= 0 && kd < n { hrvDay[kd, default: []].append(v) }
+            if kd >= 0 && kd < n, cal.component(.hour, from: s.date) < 10 { hrvDay[kd, default: []].append(v) }
         }
         for k in 0..<n {
             if let a = hrvNight[k], !a.isEmpty { days[k].hrv = mean(a) }
@@ -510,16 +523,30 @@ final class HealthService {
         return out.filter { x in x.segs.contains { $0.st != .awake } }
     }
 
-    /// Главный сон каждого дня: сессия, закончившаяся с 21:00 накануне до 21:00 этого дня, с наибольшим сном
+    /// Главный сон каждого дня: сессия, закончившаяся с 21:00 накануне до 21:00 этого дня, с наибольшим сном.
+    /// Рваная ночь (уснул в 21:30, проснулся, снова уснул в 01:20) — это одна ночь: к главной сессии
+    /// присоединяются куски сна, закончившиеся не раньше чем за 4 ч до её начала и начавшиеся не позже 2 ч после конца.
+    /// Раньше брался только самый длинный кусок, и сон занижался (например, 4:40 вместо 6:15).
     static func mainSleepByDay(_ sessions: [SleepSession]) -> [(day: Date, session: SleepSession)] {
         let cal = Calendar.current
-        var best: [Date: SleepSession] = [:]
+        var groups: [Date: [SleepSession]] = [:]
         for x in sessions {
-            let day = cal.startOfDay(for: x.end.addingTimeInterval(3 * 3600))
-            if let b = best[day], b.asleepMin >= x.asleepMin { continue }
-            best[day] = x
+            groups[cal.startOfDay(for: x.end.addingTimeInterval(3 * 3600)), default: []].append(x)
         }
-        return best.map { (day: $0.key, session: $0.value) }.sorted { $0.day < $1.day }
+        var out: [(day: Date, session: SleepSession)] = []
+        for (day, list) in groups {
+            guard let iMain = list.indices.max(by: { list[$0].asleepMin < list[$1].asleepMin }) else { continue }
+            var main = list[iMain]
+            let lo = main.start.addingTimeInterval(-4 * 3600), hi = main.end.addingTimeInterval(2 * 3600)
+            for (i, x) in list.enumerated() where i != iMain && x.end > lo && x.start < hi {
+                main.start = min(main.start, x.start)
+                main.end = max(main.end, x.end)
+                main.segs.append(contentsOf: x.segs)
+            }
+            main.segs.sort { $0.s < $1.s }
+            out.append((day: day, session: main))
+        }
+        return out.sorted { $0.day < $1.day }
     }
 
     private func buildSleep(_ samples: [HKCategorySample], base: Date, minute: (Date) -> Int, slots: Int, days: Int)

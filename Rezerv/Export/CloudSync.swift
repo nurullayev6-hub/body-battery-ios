@@ -313,7 +313,8 @@ struct CloudPayload {
             guard date >= since, let v else { return }
             dayMap[date, default: ["date": date]][k] = v
         }
-        if let h = m.history {
+        // та же история, что и в расчётах (с ночами недели из свежего расчёта сна): история могла загрузиться посреди ночи
+        if let h = m.patchedHistory {
             for d in h.days {
                 let key = day(d.date)
                 set(key, "rhr", r1(d.rhr)); set(key, "hrv", r1(d.hrv)); set(key, "sleepMin", r1(d.sleepMin))
@@ -469,10 +470,14 @@ struct CloudPayload {
         }
         var s: [String: Any] = [:]
         if let rd = r.readiness {
-            s["readiness"] = [
+            var o: [String: Any] = [
                 "score": rd.score, "title": rd.title, "advice": rd.advice,
                 "parts": rd.parts.map { ["name": $0.name, "score": r1($0.score) ?? 0, "weight": r2($0.weight) ?? 0, "note": $0.note] as [String: Any] },
-            ] as [String: Any]
+                "method": "morning score (HRV night+7d, resting HR, sleep last/3 nights/7d debt, TSB/ACWR, breathing penalty) minus today's workouts: 30 pts per 100 hrTSS, decaying with tau 20 h",
+            ]
+            if let mo = rd.morning { o["morningScore"] = mo; o["todayPenalty"] = r1(rd.todayPenalty) ?? 0 }
+            if let h = rd.recoveryHours { o["recoveryHours"] = r1(h) ?? 0 }
+            s["readiness"] = o
         }
         let form = r.formState
         var load: [String: Any] = [

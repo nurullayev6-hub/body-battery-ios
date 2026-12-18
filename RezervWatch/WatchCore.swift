@@ -24,11 +24,15 @@ enum WatchCore {
         } else if let d = UserDefaults.standard.data(forKey: profileKey), let p = try? JSONDecoder().decode(Profile.self, from: d),
                   UserDefaults.standard.object(forKey: profileKey + "Day") as? Date == today {
             profile = p
-        } else {
-            let p = await hs.loadProfile(now: now)
+        } else if let p = await hs.loadProfileChecked(now: now) {
             if let d = try? JSONEncoder().encode(p) { UserDefaults.standard.set(d, forKey: profileKey) }
             UserDefaults.standard.set(today, forKey: profileKey + "Day")
             profile = p
+        } else if let d = UserDefaults.standard.data(forKey: profileKey), let p = try? JSONDecoder().decode(Profile.self, from: d) {
+            // Здоровье закрыто — вчерашний настоящий профиль лучше значений по умолчанию
+            profile = p
+        } else {
+            profile = Profile()
         }
 
         // Резерв: вчера + сегодня по 5 минут, от уровня на вчерашнюю полночь

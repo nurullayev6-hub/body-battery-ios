@@ -97,6 +97,12 @@ struct Readiness {
     var parts: [ReadinessPart]
     var title: String
     var advice: String
+    /// Утренняя оценка (после сна, до сегодняшних тренировок). nil — если сегодня нагрузки ещё не было.
+    var morning: Int? = nil
+    /// Сколько баллов сейчас отнимают тренировки после пробуждения (тают примерно за сутки)
+    var todayPenalty: Double = 0
+    /// Примерно через сколько часов нагрузка сегодняшних тренировок почти растает (< 3 баллов)
+    var recoveryHours: Double? = nil
 }
 
 enum Severity: Int { case info, warn, alert }
@@ -292,7 +298,8 @@ enum TrainingEngine {
         let sl7 = days.suffix(7).compactMap(\.sleepMin)
         let debt7 = sl7.isEmpty ? 0 : mean(sl7.map { max(0, sleepNeed - $0) }) * 7
 
-        let readiness = self.readiness(days: days, tsb: last.tsb, acwr: acwr, debt7: debt7)
+        // готовность «сейчас»: утренняя оценка минус свежая нагрузка сегодняшних тренировок
+        let readiness = self.readinessNow(days: days, pmc: pmc, workouts: wl, now: Date())
         let anomalies = self.anomalies(days: days, tsb: last.tsb, acwr: acwr, chronic: chronic, ramp: ramp,
                                        monotony: monotony, debt7: debt7, onsetSD: onsetSt?.sd)
 
@@ -400,13 +407,85 @@ enum TrainingEngine {
                                  tsb: tsb, acwr: acwr, onsetSD: onsetSD)
     }
 
+    // MARK: Готовность «сейчас» (меняется в течение дня)
+
+    /// Постоянная времени «таяния» нагрузки тренировки, ч: через сутки остаётся ~30%
+    static let fatigueTau = 20.0
+    /// Сколько баллов готовности сразу после тренировки отнимает 100 hrTSS (час на пороге)
+    static let fatiguePer100 = 30.0
+
+    /// Готовность с учётом тренировок после пробуждения. Утренняя оценка (сон, HRV, пульс покоя, свежесть)
+    /// уменьшается на нагрузку сегодняшних тренировок, которая тает экспоненциально (как «время восстановления» у Garmin).
+    /// После полуночи, пока нет нового сна, базой остаётся вчерашнее утро — вечерняя тренировка продолжает «таять» ночью.
+    /// Вчерашние тренировки в штраф не входят: после нового сна они уже учтены в свежести (TSB).
+    static func readinessNow(days: [DailyHealth], pmc: [DayLoad], workouts: [WorkoutLoad], now: Date) -> Readiness? {
+        let cal = Calendar.current
+        guard !days.isEmpty else { return nil }
+        // сегодня ещё нет сна (ночь не закончилась) — база: последний день со сном
+        var baseDays = days
+        if days.last?.sleepMin == nil, days.count > 1, days[days.count - 2].sleepMin != nil { baseDays.removeLast() }
+        guard let baseDay = baseDays.last else { return nil }
+        let d0 = cal.startOfDay(for: baseDay.date)
+        let pm = pmc.filter { cal.startOfDay(for: $0.date) <= d0 }
+        // свежесть на утро дня-базы (TSB в pmc — до нагрузки этого дня)
+        let tsb = pm.last?.tsb ?? 0
+        let loads = pm.dropLast().map(\.load)
+        let acute = mean(Array(loads.suffix(7))), chronic = mean(Array(loads.suffix(28)))
+        let acwr: Double? = chronic >= 5 ? acute / chronic : nil
+        let sl7 = baseDays.suffix(7).compactMap(\.sleepMin)
+        let debt7 = sl7.isEmpty ? 0 : mean(sl7.map { max(0, sleepNeed - $0) }) * 7
+        guard var r = readiness(days: baseDays, tsb: tsb, acwr: acwr, debt7: debt7) else { return nil }
+
+        // пробуждение в день-базу; если неизвестно — 6:00
+        let wake: Date = baseDay.sleepWake.map { cal.date(byAdding: .hour, value: -6, to: d0)!.addingTimeInterval($0 * 60) }
+            ?? d0.addingTimeInterval(6 * 3600)
+        var penalty = 0.0, todayLoad = 0.0
+        for x in workouts {
+            let end = x.w.start.addingTimeInterval(Double(x.w.minutes) * 60)
+            guard x.w.start >= wake.addingTimeInterval(-30 * 60), x.w.start <= now else { continue }
+            let h = max(0, now.timeIntervalSince(min(end, now)) / 3600)
+            penalty += fatiguePer100 * x.load / 100 * exp(-h / fatigueTau)
+            todayLoad += x.load
+        }
+        penalty = min(penalty, 70)
+        guard penalty >= 1 else { return r }
+        let morning = r.score
+        r.morning = morning
+        r.todayPenalty = penalty
+        r.recoveryHours = penalty > 3 ? fatigueTau * log(penalty / 3) : 0
+        r.score = max(0, Int((Double(morning) - penalty).rounded()))
+        let ta = titleAdvice(r.score)
+        r.title = ta.0
+        r.advice = ta.1
+        let hrs = Int((r.recoveryHours ?? 0).rounded())
+        r.parts.append(ReadinessPart(name: tr("Нагрузка сегодня", "Today's load"), score: max(0, 100 - penalty * 100 / 70), weight: 0,
+            note: tr("−\(Int(penalty.rounded())) от утренних \(morning): тренировки после пробуждения (hrTSS \(Int(todayLoad.rounded()))), почти восстановишься через ~\(hrs) ч",
+                     "−\(Int(penalty.rounded())) from this morning's \(morning): workouts since waking (hrTSS \(Int(todayLoad.rounded()))), mostly recovered in ~\(hrs) h")))
+        return r
+    }
+
+    static func titleAdvice(_ s: Int) -> (String, String) {
+        switch s {
+        case 80...: return (tr("Высокая готовность", "High readiness"), tr("Подходящий день для интервалов, темпа или длинной тренировки.", "A good day for intervals, tempo or a long session."))
+        case 65..<80: return (tr("Хорошая готовность", "Good readiness"), tr("Тренировка по плану. Интенсивность — по самочувствию.", "Train as planned. Adjust intensity to how you feel."))
+        case 50..<65: return (tr("Умеренная готовность", "Moderate readiness"), tr("Лёгкая или средняя тренировка: аэробная зона, техника.", "Easy to moderate session: aerobic zone, technique."))
+        case 35..<50: return (tr("Сниженная готовность", "Low readiness"), tr("Восстановление: прогулка, очень лёгкий бег, мобильность.", "Recovery: walk, very easy jog, mobility."))
+        default: return (tr("Нужен отдых", "Rest needed"), tr("День отдыха и ранний сон. Тяжёлая тренировка сегодня повышает риск перегрузки.", "Rest day and an early night. A hard session today raises the risk of overreaching."))
+        }
+    }
+
     static func readiness(days: [DailyHealth], tsb: Double, acwr: Double?, debt7: Double) -> Readiness? {
         var parts: [ReadinessPart] = []
         if case let (v, base)? = latestAndBase(days, { $0.hrv }), base.count >= 10, let st = stats(base.map { log($0) }), st.sd > 0 {
-            let z = (log(v) - st.mean) / st.sd
+            // одна ночь (60%) + среднее за 7 дней (40%), как «статус HRV»: одиночный замер SDNN сильно шумит
+            let zDay = (log(v) - st.mean) / st.sd
+            let last7 = days.suffix(7).compactMap(\.hrv)
+            let z7: Double? = last7.count >= 3 ? (mean(last7.map { log($0) }) - st.mean) / st.sd : nil
+            let z = z7.map { 0.6 * zDay + 0.4 * $0 } ?? zDay
+            let week = last7.count >= 3 ? tr(", за 7 дней \(Int(exp(mean(last7.map { log($0) })).rounded())) мс", ", 7-day \(Int(exp(mean(last7.map { log($0) })).rounded())) ms") : ""
             parts.append(ReadinessPart(name: "HRV", score: clamp(75 + 25 * z, 0, 100), weight: 0.35,
                 note: tr("\(Int(v.rounded())) мс, обычно \(Int(exp(st.mean - st.sd).rounded()))–\(Int(exp(st.mean + st.sd).rounded()))",
-                         "\(Int(v.rounded())) ms, usual \(Int(exp(st.mean - st.sd).rounded()))–\(Int(exp(st.mean + st.sd).rounded()))")))
+                         "\(Int(v.rounded())) ms, usual \(Int(exp(st.mean - st.sd).rounded()))–\(Int(exp(st.mean + st.sd).rounded()))") + week))
         }
         if case let (v, base)? = latestAndBase(days, { $0.rhr }), base.count >= 10 {
             let d = v - mean(base)
@@ -414,9 +493,13 @@ enum TrainingEngine {
                 note: tr("\(Int(v.rounded())) уд/мин, норма \(Int(mean(base).rounded()))", "\(Int(v.rounded())) bpm, baseline \(Int(mean(base).rounded()))")))
         }
         if let m = days.last?.sleepMin {
-            let lastS = clamp((m - 240) / (450 - 240), 0, 1) * 100
+            func sc(_ x: Double) -> Double { clamp((x - 240) / (450 - 240), 0, 1) * 100 }
+            let lastS = sc(m)
+            // три последние ночи: одна короткая ночь после нормальных бьёт меньше, чем серия коротких
+            let n3 = days.suffix(3).compactMap(\.sleepMin)
+            let s3 = n3.count >= 2 ? mean(n3.map(sc)) : lastS
             let debtS = clamp(1 - debt7 / 600, 0, 1) * 100
-            parts.append(ReadinessPart(name: tr("Сон", "Sleep"), score: 0.65 * lastS + 0.35 * debtS, weight: 0.30,
+            parts.append(ReadinessPart(name: tr("Сон", "Sleep"), score: 0.5 * lastS + 0.2 * s3 + 0.3 * debtS, weight: 0.30,
                 note: tr("\(Fmt.hm(Int(m))) за ночь, недосып за неделю \(Fmt.hm(Int(debt7)))",
                          "\(Fmt.hm(Int(m))) last night, weekly sleep debt \(Fmt.hm(Int(debt7)))")))
         }
@@ -426,15 +509,19 @@ enum TrainingEngine {
             note: tr("свежесть \(Fmt.signed(tsb))", "form \(Fmt.signed(tsb))") + (acwr.map { ", ACWR " + Fmt.two($0) } ?? "")))
         guard parts.count >= 2 else { return nil }
         let w = parts.reduce(0) { $0 + $1.weight }
-        let s = Int((parts.reduce(0) { $0 + $1.score * $1.weight } / w).rounded())
-        let ta: (String, String)
-        switch s {
-        case 80...: ta = (tr("Высокая готовность", "High readiness"), tr("Подходящий день для интервалов, темпа или длинной тренировки.", "A good day for intervals, tempo or a long session."))
-        case 65..<80: ta = (tr("Хорошая готовность", "Good readiness"), tr("Тренировка по плану. Интенсивность — по самочувствию.", "Train as planned. Adjust intensity to how you feel."))
-        case 50..<65: ta = (tr("Умеренная готовность", "Moderate readiness"), tr("Лёгкая или средняя тренировка: аэробная зона, техника.", "Easy to moderate session: aerobic zone, technique."))
-        case 35..<50: ta = (tr("Сниженная готовность", "Low readiness"), tr("Восстановление: прогулка, очень лёгкий бег, мобильность.", "Recovery: walk, very easy jog, mobility."))
-        default: ta = (tr("Нужен отдых", "Rest needed"), tr("День отдыха и ранний сон. Тяжёлая тренировка сегодня повышает риск перегрузки.", "Rest day and an early night. A hard session today raises the risk of overreaching."))
+        var raw = parts.reduce(0) { $0 + $1.score * $1.weight } / w
+        // учащённое дыхание во сне (частый ранний признак болезни) — штраф до 15 баллов
+        if case let (v, base)? = latestAndBase(days, { $0.resp }), base.count >= 14, let st = stats(base), st.sd > 0 {
+            let z = (v - st.mean) / st.sd
+            if z >= 1.5, v - st.mean >= 0.7 {
+                let pen = min(15, 5 * (z - 0.5))
+                raw -= pen
+                parts.append(ReadinessPart(name: tr("Дыхание", "Breathing"), score: max(0, 100 - pen * 100 / 15), weight: 0,
+                    note: tr("\(Fmt.one(v)) вдохов/мин при норме \(Fmt.one(st.mean)): −\(Int(pen.rounded()))", "\(Fmt.one(v)) breaths/min vs \(Fmt.one(st.mean)): −\(Int(pen.rounded()))")))
+            }
         }
+        let s = Int(clamp(raw, 0, 100).rounded())
+        let ta = titleAdvice(s)
         return Readiness(score: s, parts: parts, title: ta.0, advice: ta.1)
     }
 

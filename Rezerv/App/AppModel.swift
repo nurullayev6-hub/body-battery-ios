@@ -121,8 +121,15 @@ final class AppModel: ObservableObject {
             if hs.needsNewAuthorization && !background { try? await hs.requestAuthorization() }
             // Профиль (возраст, вес, пульс покоя, макс. пульс) меняется медленно — раз в день достаточно
             if force || profileDay != today {
-                autoProfile = await hs.loadProfile(now: now)
-                profileDay = today
+                if var p = await hs.loadProfileChecked(now: now) {
+                    p.lthr = autoProfile.lthr   // оценка порога по тренировкам считается ниже, по истории
+                    autoProfile = p
+                    profileDay = today
+                    Self.saveProfile(p)
+                } else if let saved = Self.savedProfile(), autoProfile == Profile() {
+                    // Здоровье закрыто (телефон заблокирован): считаем по последнему настоящему профилю, а не по значениям по умолчанию
+                    autoProfile = saved
+                }
             }
             var p = autoProfile
             if overrideMaxHR > 0 { p.maxHR = overrideMaxHR }
@@ -150,6 +157,13 @@ final class AppModel: ObservableObject {
             // История грузится раз в день, а шаги, дистанция и этажи за неделю — свежие из недельной выборки
             // и сон последних ночей — из расчёта сна: история могла загрузиться посреди ночи, и сон в ней неполный
             if var h = history { freshenActivity(&h, from: r); history = patched(h) }
+            // Пульс на пороге по тренировкам (если не задан вручную): 88% от максимального занижал порог,
+            // и лёгкий бег с футболом попадали в «тяжёлую» зону
+            if let h = history, let est = Self.estimateLTHR(h, profile: profile), abs(est - autoProfile.lthr) >= 1 {
+                autoProfile.lthr = est
+                Self.saveProfile(autoProfile)
+                if overrideLTHR <= 0 { profile.lthr = est }
+            }
             await recomputeTrainingAsync()
             // Готовые цифры — на часы
             PhoneWatchLink.shared.send(self)
@@ -158,6 +172,37 @@ final class AppModel: ObservableObject {
         } catch {
             if raw == nil { state = .failed(error.localizedDescription) }
         }
+    }
+
+    // MARK: Профиль: последний настоящий и порог по тренировкам
+
+    private static let profileKey = "lastGoodProfile"
+
+    static func saveProfile(_ p: Profile) {
+        if let d = try? JSONEncoder().encode(p) { UserDefaults.standard.set(d, forKey: profileKey) }
+    }
+
+    static func savedProfile() -> Profile? {
+        guard let d = UserDefaults.standard.data(forKey: profileKey) else { return nil }
+        return try? JSONDecoder().decode(Profile.self, from: d)
+    }
+
+    /// Порог (LTHR) по пробежкам за 180 дней: лучший средний пульс за 30 минут подряд × 0,98
+    /// (у Фрила LTHR — средний пульс последних 20 минут 30-минутного теста; забег на 10 км – полумарафон близок к нему).
+    /// Если тяжёлых пробежек не было (лучшие 30 минут ниже 88% максимума) — оценки нет, остаётся 88% от максимального.
+    static func estimateLTHR(_ h: TrainingHistory, profile P: Profile) -> Double? {
+        let from = h.today.addingTimeInterval(-180 * 86400)
+        var best = 0.0
+        for w in h.workouts where w.group == .run && w.start >= from && w.hr.count >= 30 {
+            let v = w.hr.map(Double.init)
+            for i in 0...(v.count - 30) {
+                let win = v[i..<(i + 30)].filter { $0 > 0 }
+                guard win.count >= 25 else { continue }
+                best = max(best, mean(Array(win)))
+            }
+        }
+        guard best >= 0.88 * P.maxHR else { return nil }
+        return clamp((0.98 * best).rounded(), 0.85 * P.maxHR, 0.95 * P.maxHR).rounded()
     }
 
     func recompute() {
@@ -249,7 +294,8 @@ final class AppModel: ObservableObject {
             let n = night(endingOn: k)
             if let v = n?.hrvAvg { h.days[i].hrv = v }
             else if h.days[i].hrv == nil {
-                let dayVals = raw.hrv.filter { $0.t >= k * 1440 && $0.t < (k + 1) * 1440 }.map(\.value)
+                // без ночных замеров — только утренние (до 10:00), как в истории
+                let dayVals = raw.hrv.filter { $0.t >= k * 1440 && $0.t < k * 1440 + 600 }.map(\.value)
                 h.days[i].hrv = dayVals.isEmpty ? nil : mean(dayVals)
             }
             if h.days[i].rhr == nil, k < raw.restingHR.count { h.days[i].rhr = raw.restingHR[k] }
