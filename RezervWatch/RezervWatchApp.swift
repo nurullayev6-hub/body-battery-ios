@@ -14,7 +14,7 @@ struct RezervWatchApp: App {
             WatchRoot().environmentObject(store)
                 // пульс с часов читаем только пока приложение на экране
                 .onChange(of: phase, initial: true) { _, p in
-                    if p == .active { WatchHR.shared.start(); WatchStore.shared.recompute() } else { WatchHR.shared.stop() }
+                    if p == .active { WatchHR.shared.start(); WatchStore.shared.recompute(); WatchLocation.shared.refreshIfNeeded() } else { WatchHR.shared.stop() }
                 }
         }
     }
@@ -117,19 +117,26 @@ final class WatchStore: NSObject, ObservableObject, WCSessionDelegate {
 struct WatchRoot: View {
     @EnvironmentObject var store: WatchStore
     @Environment(\.isLuminanceReduced) private var dimmed
+    @State private var page: WatchPage = .reserve
 
     var body: some View {
         if dimmed {
             AlwaysOnScreen(english: store.snap?.english ?? false)
         } else if let s = store.snap {
-            TabView {
-                ReserveScreen(s: s)
-                OverviewScreen(s: s)
-                ReadinessScreen(s: s)
-                SleepScreen(s: s)
-                HeartScreen(s: s)
+            NavigationStack {
+                TabView(selection: $page) {
+                    ReserveScreen(s: s).tag(WatchPage.reserve)
+                    OverviewScreen(s: s).contentMargins(.horizontal, 10, for: .scrollContent).backToReserve().tag(WatchPage.overview)
+                    ReadinessScreen(s: s).contentMargins(.horizontal, 10, for: .scrollContent).backToReserve().tag(WatchPage.readiness)
+                    SleepScreen(s: s).contentMargins(.horizontal, 10, for: .scrollContent).backToReserve().tag(WatchPage.sleep)
+                    HeartScreen(s: s).backToReserve().tag(WatchPage.heart)
+                    StepsScreen(s: s).tag(WatchPage.steps)
+                }
+                .tabViewStyle(.verticalPage)
             }
-            .tabViewStyle(.verticalPage)
+            .environment(\.goTo) { p in withAnimation { page = p } }
+            // нажатие на усложнение на циферблате всегда открывает экран Резерв
+            .onOpenURL { _ in page = .reserve }
         } else {
             VStack(spacing: 8) {
                 Image(systemName: "iphone.and.arrow.forward").font(.title2).foregroundStyle(WPal.hi)

@@ -8,6 +8,7 @@ enum WPal {
     static let orange = Color(red: 0.96, green: 0.56, blue: 0.25)
     static let heart = Color(red: 0.90, green: 0.25, blue: 0.30)
     static let pace = Color(red: 0.55, green: 0.72, blue: 0.98)
+    static let steps = Color(red: 0.35, green: 0.78, blue: 0.98)
     static let deep = Color(red: 0.22, green: 0.24, blue: 0.66)
     static let core = Color(red: 0.42, green: 0.50, blue: 0.93)
     static let rem = Color(red: 0.55, green: 0.72, blue: 0.98)
@@ -61,4 +62,11 @@ enum WFmt {
     }
 
     static func hm(_ minutes: Int) -> String { String(format: "%d:%02d", minutes / 60, minutes % 60) }
+    /// 12 345 — с пробелом между тысячами
+    static func int(_ v: Int) -> String {
+        let f = NumberFormatter()
+        f.numberStyle = .decimal
+        f.groupingSeparator = "\u{2009}"
+        return f.string(from: NSNumber(value: v)) ?? "\(v)"
+    }
 }
