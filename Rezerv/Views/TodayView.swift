@@ -125,6 +125,11 @@ struct TodayView: View {
                     ScoreRing(score: Double(r.score), label: tr("готовность", "readiness"), color: Palette.level(Double(r.score)), size: 170)
                         .frame(maxWidth: .infinity)
                     Text(r.title).font(.title3.weight(.semibold))
+                    if let m = r.morning {
+                        Text(tr("Утром \(m) → сейчас \(r.score)", "This morning \(m) → now \(r.score)") +
+                             (r.recoveryHours.map { $0 >= 1 ? tr(" · восстановление ~\(Int($0.rounded())) ч", " · recovery ~\(Int($0.rounded())) h") : "" } ?? ""))
+                            .font(.subheadline.weight(.medium)).monospacedDigit()
+                    }
                     Text(r.advice).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     VStack(spacing: 10) {
                         ForEach(r.parts) { p in
