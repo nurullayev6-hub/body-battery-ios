@@ -16,8 +16,14 @@ struct RezervProvider: TimelineProvider {
     /// Новые цифры приходят с телефона (приложение на часах само просит обновить усложнения),
     /// а здесь — запасное обновление раз в 30 минут
     func getTimeline(in context: Context, completion: @escaping (Timeline<RezervEntry>) -> Void) {
-        let e = RezervEntry(date: Date(), snap: WatchSnapshot.load())
-        completion(Timeline(entries: [e], policy: .after(Date().addingTimeInterval(30 * 60))))
+        let now = Date(), snap = WatchSnapshot.load()
+        var entries = [RezervEntry(date: now, snap: snap)]
+        // в полночь меняются день недели, восход и закат
+        if let midnight = Calendar.current.date(byAdding: .day, value: 1, to: Calendar.current.startOfDay(for: now)),
+           midnight.timeIntervalSince(now) < 30 * 60 {
+            entries.append(RezervEntry(date: midnight.addingTimeInterval(5), snap: snap))
+        }
+        completion(Timeline(entries: entries, policy: .after(now.addingTimeInterval(30 * 60))))
     }
 }
 
@@ -58,21 +64,29 @@ struct ReserveComplicationView: View {
                     .tint(col)
                 }
         case .accessoryRectangular:
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 3) {
-                    Image(systemName: "bolt.fill").foregroundStyle(col)
-                    Text(s?.t("РЕЗЕРВ", "RESERVE") ?? "РЕЗЕРВ").font(.system(size: 11, weight: .semibold))
-                    Spacer()
-                    Text(num).font(.system(size: 18, weight: .bold, design: .rounded)).foregroundStyle(col)
+            // большой блок для «Модульного дуо»: резерв, день недели, график дня
+            HStack(alignment: .top, spacing: 6) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 3) {
+                        Image(systemName: "bolt.fill").foregroundStyle(col)
+                        Text(s?.t("РЕЗЕРВ", "RESERVE") ?? "РЕЗЕРВ").foregroundStyle(WPal.muted)
+                        Text("· " + WidgetFmt.weekday(entry.date, english: s?.english ?? false)).foregroundStyle(WPal.orange)
+                    }
+                    .font(.system(size: 11, weight: .semibold))
+                    .lineLimit(1)
+                    HourBars(values: s?.hourly ?? [], done: s?.hoursDone ?? 0).frame(height: 16)
+                    HStack(spacing: 6) {
+                        Text("+\(s?.charged ?? 0)").foregroundStyle(WPal.hi)
+                        Text("−\(s?.spent ?? 0)").foregroundStyle(WPal.lo)
+                    }
+                    .font(.system(size: 12, weight: .bold, design: .rounded))
                 }
-                HourBars(values: s?.hourly ?? [], done: s?.hoursDone ?? 0).frame(height: 18)
-                HStack(spacing: 8) {
-                    Text("+\(s?.charged ?? 0)").foregroundStyle(WPal.hi)
-                    Text("−\(s?.spent ?? 0)").foregroundStyle(WPal.lo)
-                    Spacer()
-                    if let r = s?.readiness { Text(s?.t("готовн. \(r)", "ready \(r)") ?? "") }
+                Spacer(minLength: 0)
+                VStack(alignment: .trailing, spacing: 0) {
+                    Text(num).font(.system(size: 30, weight: .bold, design: .rounded)).foregroundStyle(col)
+                        .minimumScaleFactor(0.7).lineLimit(1)
+                    if let s { Text(s.levelTitle(v).uppercased()).font(.system(size: 9, weight: .semibold)).foregroundStyle(col) }
                 }
-                .font(.system(size: 11, weight: .semibold))
             }
         default:
             let extra = s?.readiness.map { " · \($0)" } ?? ""
@@ -86,6 +100,7 @@ struct ReserveComplication: Widget {
         StaticConfiguration(kind: "RezervReserve", provider: RezervProvider()) { entry in
             ReserveComplicationView(entry: entry)
                 .containerBackground(for: .widget) { Color.clear }
+                .widgetURL(URL(string: "rezerv://reserve"))
         }
         .configurationDisplayName("Резерв")
         .description("Резерв энергии и график дня")
@@ -130,6 +145,7 @@ struct ReadinessComplication: Widget {
         StaticConfiguration(kind: "RezervReadiness", provider: RezervProvider()) { entry in
             ReadinessComplicationView(entry: entry)
                 .containerBackground(for: .widget) { Color.clear }
+                .widgetURL(URL(string: "rezerv://reserve"))
         }
         .configurationDisplayName("Готовность")
         .description("Готовность к нагрузке и подсказка")
@@ -173,11 +189,82 @@ struct LauncherComplication: Widget {
     }
 }
 
+
+// MARK: - Сводка: пульс, готовность, шаги, сон, восход и закат
+
+enum WidgetFmt {
+    static func weekday(_ d: Date, english: Bool) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: english ? "en_US" : "ru_RU")
+        f.dateFormat = "EE d"
+        return f.string(from: d).replacingOccurrences(of: ".", with: "").uppercased()
+    }
+
+    /// Пульс: свежий (до часа) или в покое
+    static func heart(_ s: WatchSnapshot?, now: Date) -> Int? {
+        if let hr = s?.hrNow, let at = s?.hrNowAt, now.timeIntervalSince(at) < 3600 { return hr }
+        return s?.restingHR ?? s?.hrNow
+    }
+}
+
+struct SummaryComplicationView: View {
+    let entry: RezervEntry
+
+    var body: some View {
+        let s = entry.snap
+        let sun = Sun.place.map { Sun.times(on: entry.date, lat: $0.lat, lon: $0.lon) }
+        VStack(spacing: 2) {
+            HStack(spacing: 0) {
+                cell("heart.fill", WPal.heart, WidgetFmt.heart(s, now: entry.date).map { "\($0)" }, .primary)
+                cell("circle", WPal.hi, s?.readiness.map { "\($0)" }, WPal.hi)
+            }
+            HStack(spacing: 0) {
+                cell("shoeprints.fill", WPal.steps, s?.steps.map { WFmt.int($0) }, .primary)
+                cell("moon.fill", WPal.core, s?.sleepMinutes.map { WFmt.hm($0) }, WPal.core)
+            }
+            if let sun, sun.rise != nil || sun.set != nil {
+                HStack(spacing: 6) {
+                    Image(systemName: "arrow.up").foregroundStyle(WPal.mid)
+                    Text(WFmt.time(sun.rise))
+                    Image(systemName: "sun.max.fill").foregroundStyle(WPal.mid)
+                    Text(WFmt.time(sun.set))
+                    Image(systemName: "arrow.down").foregroundStyle(WPal.mid)
+                }
+                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .frame(maxWidth: .infinity)
+            }
+        }
+    }
+
+    private func cell(_ icon: String, _ ic: Color, _ value: String?, _ vc: Color) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: icon).font(.system(size: 10, weight: .bold)).foregroundStyle(ic)
+            Text(value ?? "—").font(.system(size: 16, weight: .bold, design: .rounded)).foregroundStyle(vc)
+                .minimumScaleFactor(0.7).lineLimit(1)
+        }
+        .frame(maxWidth: .infinity)
+    }
+}
+
+struct SummaryComplication: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "RezervSummary", provider: RezervProvider()) { entry in
+            SummaryComplicationView(entry: entry)
+                .containerBackground(for: .widget) { Color.clear }
+                .widgetURL(URL(string: "rezerv://reserve"))
+        }
+        .configurationDisplayName("Резерв: сводка")
+        .description("Пульс, готовность, шаги, сон, восход и закат")
+        .supportedFamilies([.accessoryRectangular])
+    }
+}
+
 @main
 struct RezervWidgetBundle: WidgetBundle {
     var body: some Widget {
         ReserveComplication()
         ReadinessComplication()
+        SummaryComplication()
         LauncherComplication()
     }
 }

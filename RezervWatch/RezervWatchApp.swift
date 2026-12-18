@@ -14,7 +14,7 @@ struct RezervWatchApp: App {
             WatchRoot().environmentObject(store)
                 // пульс с часов читаем только пока приложение на экране
                 .onChange(of: phase, initial: true) { _, p in
-                    if p == .active { WatchHR.shared.start(); WatchStore.shared.recompute() } else { WatchHR.shared.stop() }
+                    if p == .active { WatchHR.shared.start(); WatchStore.shared.recompute(); WatchLocation.shared.refreshIfNeeded() } else { WatchHR.shared.stop() }
                 }
         }
     }
@@ -135,6 +135,8 @@ struct WatchRoot: View {
                 .tabViewStyle(.verticalPage)
             }
             .environment(\.goTo) { p in withAnimation { page = p } }
+            // нажатие на усложнение на циферблате всегда открывает экран Резерв
+            .onOpenURL { _ in page = .reserve }
         } else {
             VStack(spacing: 8) {
                 Image(systemName: "iphone.and.arrow.forward").font(.title2).foregroundStyle(WPal.hi)
