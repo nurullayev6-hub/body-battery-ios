@@ -125,7 +125,9 @@ enum WatchCore {
             pmc.append(DayLoad(date: d, load: load, ctl: ctl, atl: atl, tsb: tsb))
             d = cal.date(byAdding: .day, value: 1, to: d)!
         }
-        return TrainingEngine.snapshot(at: now, days: days, pmc: pmc)?.readiness
+        // как на телефоне: утренняя оценка минус свежая нагрузка тренировок после пробуждения
+        let loads = hist.workouts.map { TrainingEngine.workoutLoad($0, profile: profile) }
+        return TrainingEngine.readinessNow(days: days.filter { cal.startOfDay(for: $0.date) <= today }, pmc: pmc, workouts: loads, now: now)
     }
 
     private static func merged(_ a: DailyHealth, over b: DailyHealth) -> DailyHealth {
