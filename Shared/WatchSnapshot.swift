@@ -55,6 +55,8 @@ struct WatchSnapshot: Codable, Equatable {
     var flights: Int? = nil
     /// Сколько резерва ушло на ходьбу (без тренировок)
     var walkDrain: Int? = nil
+    /// Шаги вчера к этому же часу
+    var stepsYesterday: Int? = nil
 
     static let contextKey = "snap"
     static let storeKey = "watchSnapshot"

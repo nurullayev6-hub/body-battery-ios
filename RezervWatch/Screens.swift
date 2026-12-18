@@ -111,8 +111,11 @@ struct BackToReserve: ViewModifier {
         content.toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 Button { go(.reserve) } label: {
-                    Image(systemName: "chevron.left").font(.system(size: 13, weight: .semibold))
+                    Image(systemName: "chevron.left").font(.system(size: 17, weight: .bold))
+                        .frame(width: 40, height: 40)
+                        .contentShape(Circle())
                 }
+                .padding(.leading, 8)
                 .accessibilityLabel(Text("Резерв"))
             }
         }
@@ -123,7 +126,8 @@ extension View {
     func backToReserve() -> some View { modifier(BackToReserve()) }
     /// Нажатие открывает экран
     func opens(_ page: WatchPage, _ go: @escaping (WatchPage) -> Void) -> some View {
-        contentShape(Rectangle()).onTapGesture { go(page) }
+        // область нажатия шире самой цифры, раскладка не меняется
+        contentShape(Rectangle().inset(by: -8)).onTapGesture { go(page) }
     }
 }
 
@@ -206,32 +210,28 @@ struct ReserveScreen: View {
 
 // MARK: - Шаги
 
+/// Шаги без цели и плана: число за сегодня, по часам, км, этажи и расход резерва на ходьбу
 struct StepsScreen: View {
     let s: WatchSnapshot
-    static let goal = 10_000
 
     var body: some View {
-        let st = s.steps ?? 0
-        let p = min(100, Double(st) / Double(Self.goal) * 100)
-        ZStack {
-            SegEdge(value: p, color: WPal.steps)
-            VStack(spacing: 2) {
-                Label9(text: s.t("Шаги", "Steps"))
-                Text(WFmt.int(st)).font(.system(size: 34, weight: .bold, design: .rounded)).monospacedDigit()
-                    .lineLimit(1).minimumScaleFactor(0.6)
-                Label9(text: st >= Self.goal ? s.t("Цель выполнена", "Goal reached")
-                                             : s.t("Ещё ", "To go ") + WFmt.int(Self.goal - st), color: WPal.steps)
-                StepBars(values: s.stepsHourly ?? []).frame(height: 30).padding(.top, 4)
-                Divider().overlay(Color.white.opacity(0.1)).padding(.vertical, 2)
-                HStack(spacing: 0) {
-                    stat(s.distanceKm.map { String(format: "%.1f", $0).replacingOccurrences(of: ".", with: s.english ? "." : ",") } ?? "—", s.t("Км", "km"), .white)
-                    stat(s.flights.map { "\($0)" } ?? "—", s.t("Этажи", "Floors"), .white)
-                    stat(s.walkDrain.map { $0 > 0 ? "−\($0)" : "0" } ?? "—", s.t("Резерв", "Reserve"), WPal.lo)
-                }
-                Text("\(Int(p.rounded()))% " + s.t("цели", "of goal")).font(.system(size: 10)).foregroundStyle(WPal.muted)
+        VStack(spacing: 2) {
+            Label9(text: s.t("Шаги", "Steps"))
+            Text(WFmt.int(s.steps ?? 0)).font(.system(size: 36, weight: .bold, design: .rounded)).monospacedDigit()
+                .lineLimit(1).minimumScaleFactor(0.6)
+            Label9(text: s.t("Сегодня", "Today"), color: WPal.steps)
+            StepBars(values: s.stepsHourly ?? []).frame(height: 30).padding(.top, 4)
+            Divider().overlay(Color.white.opacity(0.1)).padding(.vertical, 2)
+            HStack(spacing: 0) {
+                stat(s.distanceKm.map { String(format: "%.1f", $0).replacingOccurrences(of: ".", with: s.english ? "." : ",") } ?? "—", s.t("Км", "km"), .white)
+                stat(s.flights.map { "\($0)" } ?? "—", s.t("Этажи", "Floors"), .white)
+                stat(s.walkDrain.map { $0 > 0 ? "−\($0)" : "0" } ?? "—", s.t("Резерв", "Reserve"), WPal.lo)
             }
-            .padding(.horizontal, 18)
+            if let y = s.stepsYesterday {
+                Text(s.t("вчера к этому часу ", "yesterday by now ") + WFmt.int(y)).font(.system(size: 10)).foregroundStyle(WPal.muted)
+            }
         }
+        .padding(.horizontal, 12)
         .backToReserve()
     }
 

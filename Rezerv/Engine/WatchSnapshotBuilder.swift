@@ -67,6 +67,11 @@ extension WatchSnapshot {
         let walk = sum.points.filter { p in
             p.kind == .activity && !raw.workouts.contains { p.m >= $0.start && p.m < $0.end + EnergyConfig.postWorkoutMin }
         }.reduce(0.0) { $0 + $1.parts.activity }
+        let stepsYesterday: Int? = {
+            guard today >= 1 else { return nil }
+            let a = s0 - 288, b = min(s0 - 288 + max(0, endMinute - dayStart) / 5, raw.steps.count)
+            return a >= 0 && a < b ? Int(raw.steps[a..<b].reduce(0, +).rounded()) : nil
+        }()
         let stepsToday: Double = {
             let a = s0, b = min(s0 + 288, raw.steps.count)
             return a < b ? raw.steps[a..<b].reduce(0, +) : 0
@@ -95,6 +100,7 @@ extension WatchSnapshot {
             stepsHourly: stepsHourly,
             distanceKm: raw.hourDistance.count >= (today + 1) * 24 ? raw.hourDistance[today * 24..<(today + 1) * 24].reduce(0, +) / 1000 : nil,
             flights: raw.hourFlights.count >= (today + 1) * 24 ? Int(raw.hourFlights[today * 24..<(today + 1) * 24].reduce(0, +).rounded()) : nil,
-            walkDrain: Int((-walk).rounded()))
+            walkDrain: Int((-walk).rounded()),
+            stepsYesterday: stepsYesterday)
     }
 }
