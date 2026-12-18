@@ -485,7 +485,7 @@ struct DayHRChart: View {
             let n = CGFloat(max(1, values.count))
             for h in [0, 6, 12, 18, 24] {
                 let x = CGFloat(h) / 24 * size.width
-                ctx.fill(Path(CGRect(x: x, y: 0, width: 0.5, height: size.height)), with: .color(.white.opacity(0.08)))
+                ctx.fill(Path(CGRect(x: x, y: 0, width: 0.5, height: size.height)), with: .color(.white.opacity(0.2)))
             }
             func pt(_ i: Int, _ v: Double) -> CGPoint {
                 CGPoint(x: CGFloat(i) / n * size.width, y: size.height - CGFloat((min(hi, max(lo, v)) - lo) / (hi - lo)) * size.height)
@@ -525,11 +525,15 @@ struct HeartScreen: View {
                     Text(live.now(s).map { "\($0)" } ?? "—").font(.system(size: 34, weight: .bold, design: .rounded)).monospacedDigit()
                     Text(s.t("уд/мин · ", "bpm · ") + WFmt.time(live.nowAt(s))).font(.system(size: 11)).foregroundStyle(WPal.muted)
                 }
-                DayHRChart(values: s.hrDay, maxIndex: maxIdx).frame(height: 70)
-                HStack {
-                    Text("00"); Spacer(); Text("06"); Spacer(); Text("12"); Spacer(); Text("18"); Spacer(); Text("24")
+                // график шире текста: почти до края экрана
+                VStack(spacing: 2) {
+                    DayHRChart(values: s.hrDay, maxIndex: maxIdx).frame(height: 70)
+                    HStack {
+                        Text("00"); Spacer(); Text("06"); Spacer(); Text("12"); Spacer(); Text("18"); Spacer(); Text("24")
+                    }
+                    .font(.system(size: 10, weight: .semibold)).foregroundStyle(Color(white: 0.8))
                 }
-                .font(.system(size: 8, weight: .semibold)).foregroundStyle(WPal.faint)
+                .padding(.horizontal, -6)
                 HStack {
                     VStack(spacing: 0) {
                         Label9(text: s.t("Покой", "Resting"))
@@ -546,10 +550,6 @@ struct HeartScreen: View {
                 }
                 .padding(.top, 6)
                 .overlay(alignment: .top) { Rectangle().fill(Color.white.opacity(0.1)).frame(height: 0.5) }
-                CardBox {
-                    InfoRow(name: s.t("Минимум", "Lowest"), value: s.hrMin.map { "\($0) · " + WFmt.time(s.hrMinAt) } ?? "—")
-                    InfoRow(name: s.t("ВСР ночью", "HRV overnight"), value: s.sleepHRV.map { "\(Int($0.rounded())) " + s.t("мс", "ms") } ?? "—")
-                }
             }
         }
     }
