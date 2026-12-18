@@ -523,12 +523,12 @@ struct HeartScreen: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
                     Image(systemName: "heart.fill").font(.system(size: 13)).foregroundStyle(WPal.heart)
-                    Text(live.now(s).map { "\($0)" } ?? "—").font(.system(size: 34, weight: .bold, design: .rounded)).monospacedDigit()
+                    Text(live.now(s).map { "\($0)" } ?? "—").font(.system(size: 30, weight: .bold, design: .rounded)).monospacedDigit()
                     Text(s.t("уд/мин · ", "bpm · ") + WFmt.time(live.nowAt(s))).font(.system(size: 11)).foregroundStyle(WPal.muted)
                 }
                 // график шире текста: почти до края экрана
                 VStack(spacing: 2) {
-                    DayHRChart(values: s.hrDay, maxIndex: maxIdx).frame(height: 70)
+                    DayHRChart(values: s.hrDay, maxIndex: maxIdx).frame(height: 58)
                     HStack {
                         Text("00"); Spacer(); Text("06"); Spacer(); Text("12"); Spacer(); Text("18"); Spacer(); Text("24")
                     }
@@ -538,13 +538,13 @@ struct HeartScreen: View {
                 HStack {
                     VStack(spacing: 0) {
                         Label9(text: s.t("Покой", "Resting"))
-                        Text(s.restingHR.map { "\($0)" } ?? "—").font(.system(size: 22, weight: .bold, design: .rounded))
+                        Text(s.restingHR.map { "\($0)" } ?? "—").font(.system(size: 20, weight: .bold, design: .rounded))
                         Text(s.t("уд/мин", "bpm")).font(.system(size: 9)).foregroundStyle(WPal.faint)
                     }
                     .frame(maxWidth: .infinity)
                     VStack(spacing: 0) {
                         Label9(text: s.t("Максимум", "Highest"))
-                        Text(s.hrMax.map { "\($0)" } ?? "—").font(.system(size: 22, weight: .bold, design: .rounded)).foregroundStyle(WPal.heart)
+                        Text(s.hrMax.map { "\($0)" } ?? "—").font(.system(size: 20, weight: .bold, design: .rounded)).foregroundStyle(WPal.heart)
                         Text(WFmt.time(s.hrMaxAt)).font(.system(size: 9)).foregroundStyle(WPal.faint)
                     }
                     .frame(maxWidth: .infinity)
