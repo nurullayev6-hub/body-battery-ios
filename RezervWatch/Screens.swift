@@ -91,11 +91,58 @@ struct MiniBar: View {
     }
 }
 
+// MARK: - Переходы между экранами
+
+enum WatchPage: Hashable { case reserve, overview, readiness, sleep, heart, steps }
+
+private struct GoKey: EnvironmentKey { static let defaultValue: (WatchPage) -> Void = { _ in } }
+extension EnvironmentValues {
+    /// Открыть экран (нажатие на цифру на Резерве, кнопка назад)
+    var goTo: (WatchPage) -> Void {
+        get { self[GoKey.self] }
+        set { self[GoKey.self] = newValue }
+    }
+}
+
+/// Кнопка «назад»: возвращает на главный экран Резерв
+struct BackToReserve: ViewModifier {
+    @Environment(\.goTo) private var go
+    func body(content: Content) -> some View {
+        content.toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button { go(.reserve) } label: {
+                    Image(systemName: "chevron.left").font(.system(size: 13, weight: .semibold))
+                }
+                .accessibilityLabel(Text("Резерв"))
+            }
+        }
+    }
+}
+
+extension View {
+    func backToReserve() -> some View { modifier(BackToReserve()) }
+    /// Нажатие открывает экран
+    func opens(_ page: WatchPage, _ go: @escaping (WatchPage) -> Void) -> some View {
+        contentShape(Rectangle()).onTapGesture { go(page) }
+    }
+}
+
 // MARK: - Резерв (главный)
 
 struct ReserveScreen: View {
     let s: WatchSnapshot
     @ObservedObject private var live = WatchHR.shared
+    @Environment(\.goTo) private var go
+
+    private func cell(_ value: String, _ label: String, _ color: Color, _ page: WatchPage) -> some View {
+        VStack(spacing: 0) {
+            Text(value).font(.system(size: 14, weight: .bold, design: .rounded)).monospacedDigit().foregroundStyle(color)
+                .lineLimit(1).minimumScaleFactor(0.7)
+            Text(label.uppercased()).font(.system(size: 7.5, weight: .semibold)).tracking(1).foregroundStyle(WPal.muted)
+        }
+        .frame(maxWidth: .infinity)
+        .opens(page, go)
+    }
 
     var body: some View {
         let col = WPal.level(s.reserve)
@@ -103,35 +150,111 @@ struct ReserveScreen: View {
             SegEdge(value: Double(s.reserve), color: col)
             VStack(spacing: 1) {
                 HStack {
-                    HStack(spacing: 3) {
-                        Image(systemName: "heart.fill").font(.system(size: 10)).foregroundStyle(WPal.heart)
-                        Text(live.now(s).map { "\($0)" } ?? "—").font(.system(size: 14, weight: .semibold, design: .rounded))
+                    VStack(alignment: .leading, spacing: 0) {
+                        HStack(spacing: 3) {
+                            Image(systemName: "heart.fill").font(.system(size: 10)).foregroundStyle(WPal.heart)
+                            Text(live.now(s).map { "\($0)" } ?? "—").font(.system(size: 14, weight: .semibold, design: .rounded))
+                        }
+                        Text(s.t("ПУЛЬС", "HR")).font(.system(size: 7, weight: .semibold)).tracking(1).foregroundStyle(WPal.muted)
                     }
+                    .opens(.heart, go)
                     Spacer()
-                    HStack(spacing: 3) {
-                        Image(systemName: "circle").font(.system(size: 9, weight: .heavy)).foregroundStyle(WPal.hi)
-                        Text(s.readiness.map { "\($0)" } ?? "—").font(.system(size: 14, weight: .semibold, design: .rounded)).foregroundStyle(WPal.hi)
+                    VStack(alignment: .trailing, spacing: 0) {
+                        HStack(spacing: 3) {
+                            Image(systemName: "circle").font(.system(size: 9, weight: .heavy)).foregroundStyle(WPal.hi)
+                            Text(s.readiness.map { "\($0)" } ?? "—").font(.system(size: 14, weight: .semibold, design: .rounded)).foregroundStyle(WPal.hi)
+                        }
+                        Text(s.t("ГОТОВН.", "READY")).font(.system(size: 7, weight: .semibold)).tracking(1).foregroundStyle(WPal.muted)
                     }
+                    .opens(.readiness, go)
                 }
-                Label9(text: s.t("Резерв", "Reserve"))
-                Text("\(s.reserve)")
-                    .font(.system(size: 50, weight: .bold, design: .rounded)).monospacedDigit()
-                    .foregroundStyle(col)
-                Label9(text: s.levelTitle(s.reserve), color: col)
-                HourBars(values: s.hourly, done: s.hoursDone).frame(height: 24).padding(.top, 4)
-                HStack(spacing: 18) {
-                    VStack(spacing: 0) {
-                        Text("+\(s.charged)").font(.system(size: 15, weight: .bold, design: .rounded)).foregroundStyle(WPal.hi)
-                        Text(s.t("заряд", "charged")).font(.system(size: 9)).foregroundStyle(WPal.muted)
-                    }
-                    VStack(spacing: 0) {
-                        Text("−\(s.spent)").font(.system(size: 15, weight: .bold, design: .rounded)).foregroundStyle(WPal.lo)
-                        Text(s.t("расход", "spent")).font(.system(size: 9)).foregroundStyle(WPal.muted)
-                    }
+                VStack(spacing: 0) {
+                    Label9(text: s.t("Резерв", "Reserve"))
+                    Text("\(s.reserve)")
+                        .font(.system(size: 42, weight: .bold, design: .rounded)).monospacedDigit()
+                        .foregroundStyle(col)
+                    Label9(text: s.levelTitle(s.reserve), color: col)
+                    HourBars(values: s.hourly, done: s.hoursDone).frame(height: 18).padding(.top, 3)
                 }
+                .opens(.overview, go)
+                HStack(spacing: 4) {
+                    Image(systemName: "shoeprints.fill").font(.system(size: 9)).foregroundStyle(WPal.steps)
+                    Text(s.steps.map { WFmt.int($0) } ?? "—").font(.system(size: 13, weight: .bold, design: .rounded)).monospacedDigit()
+                    Text(s.t("шаг.", "steps")).font(.system(size: 9)).foregroundStyle(WPal.muted)
+                }
+                .padding(.horizontal, 10).padding(.vertical, 2)
+                .background(Capsule().fill(Color.white.opacity(0.07)))
+                .opens(.steps, go)
                 .padding(.top, 2)
+                Divider().overlay(Color.white.opacity(0.1)).padding(.vertical, 2)
+                HStack(spacing: 0) {
+                    cell(s.sleepMinutes.map { WFmt.hm($0) } ?? "—", s.t("Сон", "Sleep"), WPal.core, .sleep)
+                    cell(s.sleepHRV.map { "\(Int($0.rounded()))" } ?? "—", s.t("ВСР", "HRV"), WPal.pace, .heart)
+                    cell(s.restingHR.map { "\($0)" } ?? "—", s.t("Покой", "Rest"), .white, .heart)
+                }
+                HStack(spacing: 12) {
+                    Text("+\(s.charged)").foregroundStyle(WPal.hi)
+                    Text("−\(s.spent)").foregroundStyle(WPal.lo)
+                }
+                .font(.system(size: 12, weight: .bold, design: .rounded))
+                .opens(.overview, go)
             }
             .padding(.horizontal, 16)
+        }
+    }
+}
+
+// MARK: - Шаги
+
+struct StepsScreen: View {
+    let s: WatchSnapshot
+    static let goal = 10_000
+
+    var body: some View {
+        let st = s.steps ?? 0
+        let p = min(100, Double(st) / Double(Self.goal) * 100)
+        ZStack {
+            SegEdge(value: p, color: WPal.steps)
+            VStack(spacing: 2) {
+                Label9(text: s.t("Шаги", "Steps"))
+                Text(WFmt.int(st)).font(.system(size: 34, weight: .bold, design: .rounded)).monospacedDigit()
+                    .lineLimit(1).minimumScaleFactor(0.6)
+                Label9(text: st >= Self.goal ? s.t("Цель выполнена", "Goal reached")
+                                             : s.t("Ещё ", "To go ") + WFmt.int(Self.goal - st), color: WPal.steps)
+                StepBars(values: s.stepsHourly ?? []).frame(height: 30).padding(.top, 4)
+                Divider().overlay(Color.white.opacity(0.1)).padding(.vertical, 2)
+                HStack(spacing: 0) {
+                    stat(s.distanceKm.map { String(format: "%.1f", $0).replacingOccurrences(of: ".", with: s.english ? "." : ",") } ?? "—", s.t("Км", "km"), .white)
+                    stat(s.flights.map { "\($0)" } ?? "—", s.t("Этажи", "Floors"), .white)
+                    stat(s.walkDrain.map { $0 > 0 ? "−\($0)" : "0" } ?? "—", s.t("Резерв", "Reserve"), WPal.lo)
+                }
+                Text("\(Int(p.rounded()))% " + s.t("цели", "of goal")).font(.system(size: 10)).foregroundStyle(WPal.muted)
+            }
+            .padding(.horizontal, 18)
+        }
+        .backToReserve()
+    }
+
+    private func stat(_ v: String, _ l: String, _ c: Color) -> some View {
+        VStack(spacing: 0) {
+            Text(v).font(.system(size: 14, weight: .bold, design: .rounded)).monospacedDigit().foregroundStyle(c)
+            Text(l.uppercased()).font(.system(size: 7.5, weight: .semibold)).tracking(1).foregroundStyle(WPal.muted)
+        }
+        .frame(maxWidth: .infinity)
+    }
+}
+
+/// Шаги по часам: столбики от нуля
+struct StepBars: View {
+    var values: [Double]
+    var body: some View {
+        Canvas { ctx, size in
+            let w = size.width / 24, mx = max(1, values.max() ?? 1)
+            for (i, v) in values.enumerated() where i < 24 {
+                let h = max(1, CGFloat(v / mx) * size.height)
+                let r = CGRect(x: CGFloat(i) * w + 0.5, y: size.height - h, width: max(1, w - 1.5), height: h)
+                ctx.fill(Path(roundedRect: r, cornerRadius: 1), with: .color(v > 0 ? WPal.steps : .white.opacity(0.15)))
+            }
         }
     }
 }

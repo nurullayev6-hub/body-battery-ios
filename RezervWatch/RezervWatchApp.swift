@@ -117,19 +117,24 @@ final class WatchStore: NSObject, ObservableObject, WCSessionDelegate {
 struct WatchRoot: View {
     @EnvironmentObject var store: WatchStore
     @Environment(\.isLuminanceReduced) private var dimmed
+    @State private var page: WatchPage = .reserve
 
     var body: some View {
         if dimmed {
             AlwaysOnScreen(english: store.snap?.english ?? false)
         } else if let s = store.snap {
-            TabView {
-                ReserveScreen(s: s)
-                OverviewScreen(s: s)
-                ReadinessScreen(s: s)
-                SleepScreen(s: s)
-                HeartScreen(s: s)
+            NavigationStack {
+                TabView(selection: $page) {
+                    ReserveScreen(s: s).tag(WatchPage.reserve)
+                    OverviewScreen(s: s).backToReserve().tag(WatchPage.overview)
+                    ReadinessScreen(s: s).backToReserve().tag(WatchPage.readiness)
+                    SleepScreen(s: s).backToReserve().tag(WatchPage.sleep)
+                    HeartScreen(s: s).backToReserve().tag(WatchPage.heart)
+                    StepsScreen(s: s).tag(WatchPage.steps)
+                }
+                .tabViewStyle(.verticalPage)
             }
-            .tabViewStyle(.verticalPage)
+            .environment(\.goTo) { p in withAnimation { page = p } }
         } else {
             VStack(spacing: 8) {
                 Image(systemName: "iphone.and.arrow.forward").font(.title2).foregroundStyle(WPal.hi)

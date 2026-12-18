@@ -58,6 +58,15 @@ extension WatchSnapshot {
             }
             hr10.append(vals.isEmpty ? nil : vals.reduce(0, +) / Double(vals.count))
         }
+        // Шаги по часам и расход резерва на ходьбу (активность вне тренировок)
+        var stepsHourly = [Double](repeating: 0, count: 24)
+        for h in 0..<24 {
+            let a = s0 + h * 12, b = min(a + 12, raw.steps.count)
+            if a < b { stepsHourly[h] = raw.steps[a..<b].reduce(0, +) }
+        }
+        let walk = sum.points.filter { p in
+            p.kind == .activity && !raw.workouts.contains { p.m >= $0.start && p.m < $0.end + EnergyConfig.postWorkoutMin }
+        }.reduce(0.0) { $0 + $1.parts.activity }
         let stepsToday: Double = {
             let a = s0, b = min(s0 + 288, raw.steps.count)
             return a < b ? raw.steps[a..<b].reduce(0, +) : 0
@@ -82,6 +91,10 @@ extension WatchSnapshot {
             hrMax: hrMax.map { Int($0.v.rounded()) }, hrMaxAt: hrMax.map { raw.date($0.i * 5) },
             hrMin: hrMin.map { Int($0.v.rounded()) }, hrMinAt: hrMin.map { raw.date($0.i * 5) },
             restingHR: raw.restingHR.count > today ? raw.restingHR[today].map { Int($0.rounded()) } : nil,
-            steps: Int(stepsToday.rounded()))
+            steps: Int(stepsToday.rounded()),
+            stepsHourly: stepsHourly,
+            distanceKm: raw.hourDistance.count >= (today + 1) * 24 ? raw.hourDistance[today * 24..<(today + 1) * 24].reduce(0, +) / 1000 : nil,
+            flights: raw.hourFlights.count >= (today + 1) * 24 ? Int(raw.hourFlights[today * 24..<(today + 1) * 24].reduce(0, +).rounded()) : nil,
+            walkDrain: Int((-walk).rounded()))
     }
 }

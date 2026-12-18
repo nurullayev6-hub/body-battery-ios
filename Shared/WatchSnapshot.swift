@@ -48,6 +48,13 @@ struct WatchSnapshot: Codable, Equatable {
     var hrMinAt: Date?
     var restingHR: Int?
     var steps: Int?
+    /// Шаги по часам сегодня (24 значения)
+    var stepsHourly: [Double]? = nil
+    /// Ходьба и бег за сегодня, км
+    var distanceKm: Double? = nil
+    var flights: Int? = nil
+    /// Сколько резерва ушло на ходьбу (без тренировок)
+    var walkDrain: Int? = nil
 
     static let contextKey = "snap"
     static let storeKey = "watchSnapshot"
