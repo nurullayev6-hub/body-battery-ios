@@ -37,7 +37,7 @@ struct EnergyView: View {
             HStack(alignment: .center, spacing: 18) {
                 BatteryGauge(level: s.current).frame(width: 82, height: 140)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(model.isToday(model.selectedDay) ? tr("Сейчас", "Now") : tr("Конец дня, ", "End of day, ") + Fmt.dayLong(model.dayDate(model.selectedDay)))
+                    Text(model.selectedDay == 7 ? tr("Сейчас", "Now") : tr("Конец дня, ", "End of day, ") + Fmt.dayLong(model.dayDate(model.selectedDay)))
                         .font(.subheadline).foregroundStyle(.secondary)
                     Text("\(Int(s.current.rounded()))")
                         .font(.system(size: 64, weight: .bold, design: .rounded)).monospacedDigit()
@@ -68,11 +68,11 @@ struct EnergyView: View {
 
     private func balance(_ s: DaySummary) -> some View {
         Card(title: tr("Откуда заряд и куда ушло", "Where energy came from and went"), subtitle: tr("Единицы резерва за день", "Reserve units for the day")) {
-            let colors: [Color] = [Palette.sleep, .gray, Palette.med, Palette.steps, Palette.activity]
-            let names = [tr("Сон", "Sleep"), tr("Бодрствование", "Being awake"), tr("Стресс", "Stress"), tr("Ходьба", "Walking"), tr("Тренировки", "Workouts")]
+            let colors: [Color] = [Palette.sleep, .gray, Palette.med, Palette.activity]
+            let names = [tr("Сон", "Sleep"), tr("Бодрствование", "Being awake"), tr("Стресс", "Stress"), tr("Движение", "Movement")]
             let top = max(1, s.bySource.map { abs($0.1) }.max() ?? 1)
             VStack(spacing: 10) {
-                ForEach(Array(s.bySource.enumerated()).filter { abs($0.element.1) >= 0.5 }, id: \.offset) { i, item in
+                ForEach(Array(s.bySource.enumerated()), id: \.offset) { i, item in
                     HStack(spacing: 8) {
                         Text(i < names.count ? names[i] : item.0).font(.subheadline).lineLimit(1).minimumScaleFactor(0.8)
                             .frame(width: 124, alignment: .leading)

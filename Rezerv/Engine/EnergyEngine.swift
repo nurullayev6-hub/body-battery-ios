@@ -165,19 +165,6 @@ enum EnergyEngine {
         return out
     }
 
-    /// Прогноз запаса на утро: лечь сейчас (или в 23:00, если ещё рано) и проспать hours часов.
-    /// Проверка на 84 днях: средняя ошибка ±7.
-    static func morningForecast(level: Double, minuteOfDay: Int, hours: Double, sleepByDay: [Int: Double], day k: Int) -> Double {
-        let bed = 23 * 60
-        var l = level
-        if minuteOfDay < bed { l = max(EnergyConfig.bounds.lowerBound, l - Double(bed - minuteOfDay) / 60 * 1.4) }
-        let six = ((k - 5)...k).compactMap { sleepByDay[$0] }.filter { $0 > 60 }
-        let debt = six.reduce(0) { $0 + max(0, EnergyConfig.sleepNeed - $1) } / 60 + max(0, 8 - hours)
-        let top = EnergyConfig.ceiling(debtHours: debt)
-        for _ in 0..<Int(hours * 12) { l += 10.6 * clamp((top - l) / EnergyConfig.headroomSpan, 0, 1) / 12 }
-        return l
-    }
-
     /// Основной расчёт уровня резерва с шагом 5 минут.
     static func compute(_ raw: RawData, profile P: Profile, norms: EnergyNorms = EnergyNorms(),
                         startLevel: Double = EnergyConfig.startLevel, endMinute: Int) -> EnergyResult {
@@ -274,22 +261,22 @@ struct DaySummary {
     static func make(_ series: [EnergyPoint], day k: Int) -> DaySummary? {
         let s = series.filter { $0.m / 1440 == k }
         guard let last = s.last else { return nil }
-        var sum = (sleep: 0.0, base: 0.0, stress: 0.0, walk: 0.0, workout: 0.0)
+        var sum = (sleep: 0.0, base: 0.0, stress: 0.0, activity: 0.0)
         var mins: [ActivityKind: Int] = [:]
         var stress: [Int] = []
         for p in s {
             sum.sleep += p.parts.sleep; sum.base += p.parts.base; sum.stress += p.parts.stress
-            if p.workout { sum.workout += p.parts.activity } else { sum.walk += p.parts.activity }
+            sum.activity += p.parts.activity
             mins[p.kind, default: 0] += 5
             if let st = p.stress { stress.append(st) }
         }
         let levels = s.map(\.level)
         let charged = max(0, sum.sleep)
-        let drained = [sum.sleep, sum.base, sum.stress, sum.walk, sum.workout].filter { $0 < 0 }.reduce(0, +)
+        let drained = [sum.sleep, sum.base, sum.stress, sum.activity].filter { $0 < 0 }.reduce(0, +)
         return DaySummary(day: k, points: s, current: last.level, high: levels.max() ?? 0, low: levels.min() ?? 0,
                           charged: charged, drained: drained,
                           bySource: [(tr("Сон", "Sleep"), sum.sleep), (tr("Фон", "Baseline"), sum.base), (tr("Стресс", "Stress"), sum.stress),
-                                     (tr("Ходьба", "Walking"), sum.walk), (tr("Тренировки", "Workouts"), sum.workout)],
+                                     (tr("Активность", "Activity"), sum.activity)],
                           minutesByKind: mins,
                           avgStress: stress.isEmpty ? nil : stress.reduce(0, +) / stress.count)
     }

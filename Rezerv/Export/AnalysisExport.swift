@@ -143,7 +143,6 @@ enum AnalysisExport {
                 "hr": a.stream.map { int($0.hr) },
                 "speedMps": a.stream.map { (($0.speed * 100).rounded()) / 100 },
                 "cadence": a.stream.map { Int($0.cadence) },
-                "elevationM": a.stream.map { r1($0.ele) },
             ] as [String: Any]
             return x
         }

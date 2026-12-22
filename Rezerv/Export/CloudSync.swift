@@ -391,7 +391,6 @@ struct CloudPayload {
                     "hr": a.stream.map { $0.hr.map { Int($0.rounded()) } as Any? ?? NSNull() },
                     "speedMps": a.stream.map { r2($0.speed) ?? 0 },
                     "cadence": a.stream.map { Int($0.cadence) },
-                    "elevationM": a.stream.map { r1($0.ele) as Any? ?? NSNull() },
                 ])
             }
         }

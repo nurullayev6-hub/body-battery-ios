@@ -86,5 +86,5 @@ iPhone друга  ─┘   данные разделены по ключу     
 - `timezone`, `generated`, `profile` (age, weightKg, restingHR, maxHR, thresholdHR, hrvBaselineMs), `status` (readiness, load, intensity, weeks, sports, trends, alerts, sleepHabits, performance, reserveNow);
 - `days[]` — `date` и rhr, hrv, sleepMin, sleepOnsetMin, resp, spo2, steps, load, trimp, ctl, atl, tsb, readiness, reserve{…}, stressAvg, sleep{…};
 - `workouts[]` — id, start, sport, type, durationMin, distanceKm, avgHR, maxHR, kcal, trimp, hrTSS, zones3Min, zones5Min, pace, splits, vo2maxEstimate…;
-- `streams[]` — id, hr[], speedMps[], cadence[], elevationM[] по минутам;
+- `streams[]` — id, hr[], speedMps[], cadence[] по минутам;
 - `details[]` — день целиком в формате `rezerv-export-1` (см. `export-format.md`).
