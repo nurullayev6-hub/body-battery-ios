@@ -274,21 +274,21 @@ struct HowReserveView: View {
                 Text(tr("""
                 Уровень от 5 до 100 пересчитывается каждые 5 минут.
 
-                • Сон заряжает: глубокий 15 ед/ч, основной 10,5, REM 8,5. Скорость умножается на качество ночи (HRV и пульс во сне относительно вашей нормы) и замедляется у верхней границы.
-                • Спокойное бодрствование (стресс ≤ 25) заряжает 2,5 ед/ч.
-                • Любое бодрствование расходует 1,5 ед/ч, стресс добавляет 1–4 ед/ч.
-                • Стресс 0–100 считается по пульсу выше пульса покоя (75%) и HRV ниже нормы (25%).
-                • Движение и тренировки расходуют пропорционально нагрузке TRIMP (по Банистеру).
+                • Сон заряжает: быстрее всего глубокий, затем основной и REM. Скорость зависит от качества ночи: HRV и пульс во сне сравниваются с вашими обычными ночами. Чем полнее запас, тем медленнее заряд.
+                • Недосып за неделю снижает потолок, до 12 пунктов.
+                • Днём запас только расходуется: спокойно около 1 ед/ч, при стрессе 1,7–5 ед/ч.
+                • Стресс 0–100 считается по пульсу выше пульса покоя (75%) и HRV ниже нормы (25%). Если вы ходите, повышенный пульс стрессом не считается.
+                • Ходьба и тренировки расходуют по пульсу, пропорционально нагрузке TRIMP (по Банистеру). Если пульс не записан, расход оценивается по длительности и шагам.
 
                 Это собственная приближённая модель, а не алгоритм Garmin.
                 """, """
                 The level from 5 to 100 is recalculated every 5 minutes.
 
-                • Sleep charges: deep 15 units/h, core 10.5, REM 8.5. The rate is multiplied by night quality (HRV and sleeping HR vs your baseline) and slows near the top.
-                • Calm wakefulness (stress ≤ 25) charges 2.5 units/h.
-                • Any wakefulness drains 1.5 units/h, stress adds 1–4 units/h.
-                • Stress 0–100 comes from heart rate above resting (75%) and HRV below baseline (25%).
-                • Movement and workouts drain in proportion to Banister TRIMP.
+                • Sleep charges: deep fastest, then core and REM. The rate depends on night quality: HRV and sleeping HR are compared with your usual nights. The fuller the reserve, the slower it charges.
+                • Weekly sleep debt lowers the ceiling by up to 12 points.
+                • During the day the reserve only drains: about 1 unit/h when calm, 1.7–5 units/h under stress.
+                • Stress 0–100 comes from heart rate above resting (75%) and HRV below baseline (25%). A raised heart rate while walking does not count as stress.
+                • Walking and workouts drain by heart rate, in proportion to Banister TRIMP. Without heart rate the drain is estimated from duration and steps.
 
                 This is our own approximate model, not Garmin's algorithm.
                 """))

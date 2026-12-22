@@ -134,8 +134,8 @@ enum GitHubSync {
                 progress(tr("Неделя \(w) из \(weeks)…", "Week \(w) of \(weeks)…"))
                 // окно заканчивается за секунду до полуночи: дни 1…7 — полные прошедшие сутки
                 let end = Calendar.current.date(byAdding: .day, value: -7 * (w - 1), to: today0)!.addingTimeInterval(-1)
-                let raw = try await hs.loadWeek(now: end, cache: cache)
-                let inp = AnalysisExport.Input.compute(raw: raw, profile: m.profile, endMinute: raw.minute(end) + 1)
+                let raw = try await hs.loadWeek(now: end, cache: cache, archive: true)
+                let inp = AnalysisExport.Input.compute(raw: raw, profile: m.profile, norms: m.norms, endMinute: raw.minute(end) + 1)
                 for k in 1...7 {
                     guard let d = AnalysisExport.jsonData(inp, days: k...k) else { continue }
                     let key = AnalysisExport.dayKey(inp.dayDate(k))

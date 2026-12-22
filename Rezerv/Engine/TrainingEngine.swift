@@ -136,6 +136,8 @@ struct BestEffort {
     var meters: Double
     var minutes: Double
     var vdot: Double
+    /// Отрезок внутри более длинной пробежки, а не вся пробежка
+    var segment = false
 }
 
 struct TrainingReport {
@@ -157,6 +159,8 @@ struct TrainingReport {
     var efficiency: [EfficiencyPoint]
     var best: BestEffort?
     var races: [RacePrediction]
+    /// Честный диапазон на марафон по длинной пробежке, мин (обе формулы обещают слишком быстро)
+    var marathon: ClosedRange<Double>?
     var noHRCount: Int
 
     var formState: (title: String, note: String) { TrainingEngine.formState(tsb) }
@@ -187,6 +191,11 @@ enum TrainingEngine {
             trimp += banister(clamp((v - P.restingHR) / P.hrReserve, 0, 1), female: P.female)
             z[zone3(v, threshold: P.thresholdHR)] += 1
         }
+        // часы не записали пульс: нагрузка по длительности со средней интенсивностью (раньше такая тренировка считалась нулевой)
+        if hrs.isEmpty {
+            let x = w.group == .walk ? EnergyConfig.noHRWalk : EnergyConfig.noHRWorkout
+            trimp = Double(w.minutes) * banister(x, female: P.female)
+        }
         let xLT = clamp((P.thresholdHR - P.restingHR) / P.hrReserve, 0.3, 1)
         let hourAtLT = 60 * banister(xLT, female: P.female)
         return WorkoutLoad(w: w, trimp: trimp, load: hourAtLT > 0 ? trimp / hourAtLT * 100 : 0,
@@ -199,6 +208,24 @@ enum TrainingEngine {
 
     static func vdot(meters: Double, minutes: Double) -> Double {
         vo2ForSpeed(meters / minutes) / danielsPct(minutes)
+    }
+
+    /// Самое быстрое прохождение дистанции внутри пробежки, мин. Время идёт по часам, с паузами.
+    static func bestSegment(_ st: [WorkoutPoint], meters: Double) -> Double? {
+        guard let total = st.last?.distance, total >= meters else { return nil }
+        var best: Double? = nil, i = 0
+        for j in st.indices {
+            // самое позднее начало, при котором до конца минуты j набирается вся дистанция
+            while i < j && st[j].distance - st[i].distance >= meters { i += 1 }
+            let before = i > 0 ? st[i - 1].distance : 0
+            let covered = st[j].distance - before
+            guard covered >= meters else { continue }
+            let first = st[i].distance - before
+            let extra = first > 0 ? min(1, (covered - meters) / first) : 0
+            let t = Double(j - i + 1) - extra
+            if best == nil || t < best! { best = t }
+        }
+        return best
     }
 
     static func formState(_ tsb: Double) -> (title: String, note: String) {
@@ -231,7 +258,7 @@ enum TrainingEngine {
                            baseline: st?.mean, sd: st?.sd, higherIsBetter: higherIsBetter)
     }
 
-    static func compute(_ h: TrainingHistory, runs: [WorkoutRecord], profile P: Profile, vo2: Double?) -> TrainingReport {
+    static func compute(_ h: TrainingHistory, runs: [WorkoutRecord], profile P: Profile, vo2: Double?, now: Date = Date()) -> TrainingReport {
         let cal = Calendar.current
         let nW = TrainingHistory.workoutDays
         let start = cal.date(byAdding: .day, value: -(nW - 1), to: h.today)!
@@ -287,7 +314,7 @@ enum TrainingEngine {
         let intensity = distribution(z3)
 
         // Показатели здоровья
-        let days = h.days
+        let days = settled(h.days, now: now)
         let hrv = trend(days, { $0.hrv }, higherIsBetter: true)
         let rhr = trend(days, { $0.rhr }, higherIsBetter: false)
         let sleep = trend(days, { $0.sleepMin.map { $0 / 60 } }, higherIsBetter: true)
@@ -299,7 +326,7 @@ enum TrainingEngine {
         let debt7 = sl7.isEmpty ? 0 : mean(sl7.map { max(0, sleepNeed - $0) }) * 7
 
         // готовность «сейчас»: утренняя оценка минус свежая нагрузка сегодняшних тренировок
-        let readiness = self.readinessNow(days: days, pmc: pmc, workouts: wl, now: Date())
+        let readiness = self.readinessNow(days: days, pmc: pmc, workouts: wl, now: now)
         let anomalies = self.anomalies(days: days, tsb: last.tsb, acwr: acwr, chronic: chronic, ramp: ramp,
                                        monotony: monotony, debt7: debt7, onsetSD: onsetSt?.sd)
 
@@ -320,19 +347,36 @@ enum TrainingEngine {
         }
         eff.sort { $0.date < $1.date }
 
-        // Лучшая пробежка за 90 дней (по VDOT) и прогнозы
+        // Лучший результат за 90 дней (по VDOT): целые пробежки и лучшие отрезки 5 и 10 км внутри них
         let from90 = cal.date(byAdding: .day, value: -89, to: h.today)!
-        var best: BestEffort? = nil
-        for x in h.workouts where x.group == .run && x.start >= from90 && x.distance >= 3000 {
-            let m = Double(x.minutes), v = vdot(meters: x.distance, minutes: m)
-            guard v > 20 && v < 85 else { continue }
-            if best == nil || v > best!.vdot { best = BestEffort(date: x.start, meters: x.distance, minutes: m, vdot: v) }
+        var best: BestEffort? = nil, long: BestEffort? = nil
+        func consider(_ e: BestEffort) {
+            guard e.vdot > 20 && e.vdot < 85 else { return }
+            if best == nil || e.vdot > best!.vdot { best = e }
+            if !e.segment && e.meters >= 15000 && (long == nil || e.vdot > long!.vdot) { long = e }
         }
+        for x in h.workouts where x.group == .run && x.start >= from90 && x.distance >= 3000 {
+            let m = Double(x.minutes)
+            consider(BestEffort(date: x.start, meters: x.distance, minutes: m, vdot: vdot(meters: x.distance, minutes: m)))
+        }
+        for r in runs where r.startDate >= from90 {
+            for d in [5000.0, 10000.0] {
+                guard let m = bestSegment(r.stream, meters: d) else { continue }
+                consider(BestEffort(date: r.startDate, meters: d, minutes: m, vdot: vdot(meters: d, minutes: m), segment: true))
+            }
+        }
+        let half = 21097.5
         let races: [RacePrediction] = [(5000.0, tr("5 км", "5 km")), (10000, tr("10 км", "10 km")),
-                                       (21097.5, tr("Полумарафон", "Half marathon")), (42195, tr("Марафон", "Marathon"))].map { d in
-            RacePrediction(name: d.1, meters: d.0,
-                           daniels: best.map { VO2Engine.raceTime(vo2max: $0.vdot, meters: d.0) },
-                           riegel: best.map { $0.minutes * pow(d.0 / $0.meters, 1.06) })
+                                       (half, tr("Полумарафон", "Half marathon")), (42195, tr("Марафон", "Marathon"))].map { d in
+            // полумарафон и марафон — по настоящему длинному забегу, если он есть, а не по отрезку на 5 км
+            let e = d.0 >= half ? long ?? best : best
+            return RacePrediction(name: d.1, meters: d.0,
+                                  daniels: e.map { VO2Engine.raceTime(vo2max: $0.vdot, meters: d.0) },
+                                  riegel: e.map { $0.minutes * pow(d.0 / $0.meters, 1.06) })
+        }
+        let marathon: ClosedRange<Double>? = long.map {
+            let t = $0.minutes * pow(half / $0.meters, 1.06) * 2.0849
+            return t...(t + 12)
         }
 
         return TrainingReport(pmc: pmc, workouts: Array(wl.reversed()), ctl: last.ctl, atl: last.atl, tsb: last.tsb, ramp: ramp,
@@ -340,7 +384,7 @@ enum TrainingEngine {
                               weeks: weeks, sports: sports, intensity: intensity, readiness: readiness, anomalies: anomalies,
                               hrv: hrv, rhr: rhr, sleep: sleep, resp: resp,
                               onsetMean: onsetSt?.mean, onsetSD: onsetSt?.sd, sleepDebt7: debt7,
-                              efficiency: eff, best: best, races: races,
+                              efficiency: eff, best: best, races: races, marathon: marathon,
                               noHRCount: h.workouts.filter { !$0.hasHR && $0.start >= from28 }.count)
     }
 
@@ -376,6 +420,18 @@ enum TrainingEngine {
 
     // MARK: Готовность
 
+    /// Apple уточняет пульс покоя в течение дня, и утренняя цифра бывает сырой (59 при ночном пульсе 51).
+    /// До конца дня: если дневной замер выше ночного больше чем на 4, а ночь была в вашей норме, берём ночной.
+    static func settled(_ days: [DailyHealth], now: Date) -> [DailyHealth] {
+        guard let d = days.last, Calendar.current.isDate(d.date, inSameDayAs: now),
+              let r = d.rhr, let n = d.hrNight, r > n + 4 else { return days }
+        let base = days.dropLast().suffix(30).compactMap(\.rhr)
+        guard base.count >= 10, let st = stats(base), n <= st.mean + st.sd else { return days }
+        var out = days
+        out[out.count - 1].rhr = n
+        return out
+    }
+
     /// Последнее значение не старше 2 дней и база из предыдущих 60 дней
     private static func latestAndBase(_ days: [DailyHealth], _ get: (DailyHealth) -> Double?) -> (Double, [Double])? {
         let n = days.count
@@ -386,8 +442,9 @@ enum TrainingEngine {
     }
 
     /// Готовность и её входные данные на выбранный день (для просмотра прошлых дней)
-    static func snapshot(at date: Date, days: [DailyHealth], pmc: [DayLoad]) -> ReadinessSnapshot? {
+    static func snapshot(at date: Date, days raw: [DailyHealth], pmc: [DayLoad], now: Date = Date()) -> ReadinessSnapshot? {
         let cal = Calendar.current
+        let days = settled(raw, now: now)
         let d0 = cal.startOfDay(for: date)
         let slice = days.filter { cal.startOfDay(for: $0.date) <= d0 }
         guard let lastDay = slice.last, cal.dateComponents([.day], from: cal.startOfDay(for: lastDay.date), to: d0).day ?? 99 <= 1 else { return nil }
@@ -418,8 +475,9 @@ enum TrainingEngine {
     /// уменьшается на нагрузку сегодняшних тренировок, которая тает экспоненциально (как «время восстановления» у Garmin).
     /// После полуночи, пока нет нового сна, базой остаётся вчерашнее утро — вечерняя тренировка продолжает «таять» ночью.
     /// Вчерашние тренировки в штраф не входят: после нового сна они уже учтены в свежести (TSB).
-    static func readinessNow(days: [DailyHealth], pmc: [DayLoad], workouts: [WorkoutLoad], now: Date) -> Readiness? {
+    static func readinessNow(days raw: [DailyHealth], pmc: [DayLoad], workouts: [WorkoutLoad], now: Date) -> Readiness? {
         let cal = Calendar.current
+        let days = settled(raw, now: now)
         guard !days.isEmpty else { return nil }
         // сегодня ещё нет сна (ночь не закончилась) — база: последний день со сном
         var baseDays = days

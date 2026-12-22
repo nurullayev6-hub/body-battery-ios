@@ -85,7 +85,7 @@ struct SleepView: View {
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 14) {
                 GridRow {
                     Stat(label: "HRV (SDNN)", value: n.hrvAvg.map { "\(Int($0.rounded()))" } ?? "—", unit: tr("мс", "ms"))
-                    Stat(label: tr("Норма HRV", "HRV baseline"), value: "\(Int(model.profile.hrvBaseline.rounded()))", unit: tr("мс", "ms"))
+                    Stat(label: tr("Норма HRV", "HRV baseline"), value: "\(Int((model.norms.hrvNight ?? model.profile.hrvBaseline).rounded()))", unit: tr("мс", "ms"))
                 }
                 GridRow {
                     Stat(label: tr("Пульс средний", "Average HR"), value: "\(Int(n.hrAvg.rounded()))", unit: tr("уд/мин", "bpm"))

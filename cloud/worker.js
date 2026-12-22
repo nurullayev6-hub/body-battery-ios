@@ -173,8 +173,13 @@ export async function ingest({ db, user }, body) {
   const upsert = (table, key, keyVal, data, extra = {}) => {
     const cols = ["user", key, ...Object.keys(extra), "data", "updated"];
     const vals = [user, keyVal, ...Object.values(extra), JSON.stringify(clean(data)), now];
+    // json_patch сливает вложенные объекты вглубь, и в них оставались бы старые поля.
+    // Поэтому вложенный объект, пришедший целиком (резерв, сон, минуты по состояниям), сначала убираем.
+    const nested = Object.keys(data).filter((k) => data[k] && typeof data[k] === "object" && !Array.isArray(data[k]));
+    const old = nested.length ? `json_patch(${table}.data, ?)` : `${table}.data`;
+    if (nested.length) vals.push(JSON.stringify(Object.fromEntries(nested.map((k) => [k, null]))));
     const sets = [...Object.keys(extra).map((c) => `${c} = excluded.${c}`),
-      `data = json_patch(${table}.data, excluded.data)`, "updated = excluded.updated"];
+      `data = json_patch(${old}, excluded.data)`, "updated = excluded.updated"];
     st.push(db.prepare(`INSERT INTO ${table} (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})
       ON CONFLICT(user, ${key}) DO UPDATE SET ${sets.join(", ")}`).bind(...vals));
   };

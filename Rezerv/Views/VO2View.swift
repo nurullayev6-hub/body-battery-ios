@@ -111,15 +111,24 @@ struct VO2View: View {
                 if let b = rep.best {
                     Text(bestLine(b)).font(.caption).foregroundStyle(.secondary)
                 }
+                if let m = rep.marathon {
+                    Text(tr("Марафон обе формулы обещают слишком быстрым, честнее ждать ", "Both formulas are too optimistic for the marathon, a fair range is ") + hoursMinutes(m.lowerBound) + "–" + hoursMinutes(m.upperBound) + ".")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             } else {
                 Text("—").foregroundStyle(.secondary)
             }
         }
     }
 
+    private func hoursMinutes(_ minutes: Double) -> String {
+        let m = Int(minutes.rounded())
+        return String(format: "%d:%02d", m / 60, m % 60)
+    }
+
     private func bestLine(_ b: BestEffort) -> String {
         let km: String = Fmt.one(b.meters / 1000)
-        let head: String = tr("Лучшая пробежка: ", "Best run: ") + Fmt.date(b.date)
+        let head: String = (b.segment ? tr("Лучший отрезок: ", "Best segment: ") : tr("Лучшая пробежка: ", "Best run: ")) + Fmt.date(b.date)
         let body: String = ", " + km + tr(" км за ", " km in ") + Fmt.clock(b.minutes)
         return head + body + ", VDOT " + Fmt.one(b.vdot)
     }
@@ -196,19 +205,19 @@ struct VO2View: View {
         Card(title: tr("Как считается", "How it works")) {
             Text(tr("""
             1. Берём минуты пробежки после 10-минутной разминки, где скорость ровная (разброс < 6%) и пульс 55–95% резерва.
-            2. Кислородная стоимость бега по скорости — уравнение Дэниелса–Гилберта.
+            2. Кислородная стоимость бега: 0,2 × скорость в метрах в минуту + 3,5 (формула ACSM), с поправкой на уклон.
             3. VO2max = (VO2 − 3,5) / доля резерва пульса + 3,5, медиана по минутам; при хорошей линейной связи добавляем экстраполяцию до макс. пульса.
             4. Итог — взвешенное среднее за 30 дней.
             5. Оценки вне 20–80 считаются ошибкой данных и отбрасываются. Дистанция берётся только от одного источника (часов), иначе iPhone и часы удваивают скорость.
-            Прогнозы: VDOT лучшей пробежки за 90 дней → эквивалентное время по таблицам Дэниелса; Ригель: T2 = T1 × (D2 / D1)^1,06.
+            Прогнозы: VDOT лучшей пробежки или лучшего отрезка 5 и 10 км внутри пробежек за 90 дней → эквивалентное время по таблицам Дэниелса; Ригель: T2 = T1 × (D2 / D1)^1,06. Полумарафон и марафон считаются по пробежке от 15 км, если она была.
             Это оценка, а не лабораторный тест. Ошибка обычно 3–5 единиц.
             """, """
             1. We take minutes after a 10-minute warm-up where speed is steady (variation < 6%) and heart rate is 55–95% of reserve.
-            2. Oxygen cost of running at that speed comes from the Daniels–Gilbert equation.
+            2. Oxygen cost of running: 0.2 × speed in meters per minute + 3.5 (ACSM), adjusted for grade.
             3. VO2max = (VO2 − 3.5) / heart rate reserve fraction + 3.5, median over minutes; with a good linear fit we blend in an extrapolation to max HR.
             4. The result is a weighted 30-day average.
             5. Estimates outside 20–80 are treated as data errors and skipped. Distance comes from one source only (the watch), otherwise iPhone plus watch doubles the speed.
-            Predictions: VDOT of your best run in 90 days → Daniels' equivalent time; Riegel: T2 = T1 × (D2 / D1)^1.06.
+            Predictions: VDOT of your best run, or best 5 and 10 km segment inside a run, in 90 days → Daniels' equivalent time; Riegel: T2 = T1 × (D2 / D1)^1.06. Half and full marathon use a run of 15 km or longer when there is one.
             This is an estimate, not a lab test. Typical error is 3–5 points.
             """))
             .font(.footnote).foregroundStyle(.secondary)

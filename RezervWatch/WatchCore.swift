@@ -39,7 +39,7 @@ enum WatchCore {
         guard let raw = try? await hs.loadWeek(now: now, cache: cache, days: 2, withRuns: false) else { return nil }
         let endMinute = raw.minute(now)
         let start = startLevel(at: raw.base, basis: basis)
-        let res = EnergyEngine.compute(raw, profile: profile, startLevel: start, endMinute: endMinute)
+        let res = EnergyEngine.compute(raw, profile: profile, norms: EnergyNorms(days: basis?.days ?? []), startLevel: start, endMinute: endMinute)
         // запоминаем уровень на сегодняшнюю полночь — завтра считаем от него, даже без телефона
         if res.series.count >= 288 { remember(level: res.series[287].level, at: raw.date(1440)) }
 
@@ -92,6 +92,7 @@ enum WatchCore {
             }
             if hist.days[i].rhr == nil, k < raw.restingHR.count { hist.days[i].rhr = raw.restingHR[k] }
             if hist.days[i].sleepMin == nil, let n, n.asleep >= 60 { hist.days[i].sleepMin = Double(n.asleep) }
+            if let n, n.hrMin != nil { hist.days[i].hrNight = n.hrAvg }
         }
 
         // дни: база телефона + свои последние; свои важнее за вчера и сегодня
@@ -139,6 +140,7 @@ enum WatchCore {
         x.sleepWake = a.sleepWake ?? b.sleepWake
         x.resp = a.resp ?? b.resp
         x.steps = a.steps ?? b.steps
+        x.hrNight = a.hrNight ?? b.hrNight
         return x
     }
 }

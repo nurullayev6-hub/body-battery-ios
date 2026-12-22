@@ -217,8 +217,8 @@ enum CloudSync {
             for w in 1...weeks {
                 progress(tr("Неделя \(w) из \(weeks)…", "Week \(w) of \(weeks)…"))
                 let end = Calendar.current.date(byAdding: .day, value: -7 * (w - 1), to: today0)!.addingTimeInterval(-1)
-                let raw = try await hs.loadWeek(now: end, cache: cache)
-                let inp = AnalysisExport.Input.compute(raw: raw, profile: m.profile, endMinute: raw.minute(end) + 1)
+                let raw = try await hs.loadWeek(now: end, cache: cache, archive: true)
+                let inp = AnalysisExport.Input.compute(raw: raw, profile: m.profile, norms: m.norms, endMinute: raw.minute(end) + 1)
                 let (days, details) = CloudPayload.windowDays(inp, from: 1)
                 _ = try await send("/v1/ingest", body: ["days": days])
                 for c in details.chunked(2) { _ = try await send("/v1/ingest", body: ["details": c]) }
@@ -391,6 +391,7 @@ struct CloudPayload {
                     "hr": a.stream.map { $0.hr.map { Int($0.rounded()) } as Any? ?? NSNull() },
                     "speedMps": a.stream.map { r2($0.speed) ?? 0 },
                     "cadence": a.stream.map { Int($0.cadence) },
+                    "elevationM": a.stream.map { r1($0.ele) as Any? ?? NSNull() },
                 ])
             }
         }

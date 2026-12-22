@@ -127,7 +127,7 @@ struct LoadView: View {
                 }
             }
             if rep.noHRCount > 0 {
-                Text(tr("Тренировок без пульса: \(rep.noHRCount). Их нагрузка не учтена.", "Workouts without heart rate: \(rep.noHRCount). Their load is not counted."))
+                Text(tr("Тренировок без пульса: \(rep.noHRCount). Их нагрузка оценена по длительности.", "Workouts without heart rate: \(rep.noHRCount). Their load is estimated from duration."))
                     .font(.caption).foregroundStyle(.secondary)
             }
         }

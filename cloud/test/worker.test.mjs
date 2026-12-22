@@ -89,6 +89,16 @@ test("ingest + MCP handshake + tools", async () => {
   const today = _test.localDate(new Date(), "Asia/Tashkent");
   await worker.fetch(req("/v1/ingest", { days: [{ date: today, readiness: 80, rhr: null }] }, auth), e);
 
+  // вложенный объект заменяется целиком: старых источников расхода в нём не остаётся
+  const src = async (bySource) => {
+    await worker.fetch(req("/v1/ingest", { days: [{ date: today, reserve: { end: 50, bySource } }] }, auth), e);
+    return (await call(e, "rezerv_daily_metrics", { days: 1 })).days[0];
+  };
+  await src({ Сон: 40, Отдых: 5 });
+  const re = await src({ Сон: 40, Ходьба: -3 });
+  assert.deepEqual(re.reserve.bySource, { Сон: 40, Ходьба: -3 });
+  assert.equal(re.readiness, 80);
+
   const init = await (await worker.fetch(req("/mcp/" + TOKEN, { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } } }), e)).json();
   assert.equal(init.result.protocolVersion, "2025-06-18");
   const n = await worker.fetch(req("/mcp/" + TOKEN, { jsonrpc: "2.0", method: "notifications/initialized" }), e);

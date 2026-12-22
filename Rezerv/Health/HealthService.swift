@@ -189,6 +189,27 @@ final class HealthService {
         return HRVStore.shared.values(a, b)
     }
 
+    /// Шаги по 5 минут. HealthKit иногда отдаёт пустой ответ за день, где шаги были,
+    /// поэтому: повтор запроса, а хороший день, прочитанный раньше, пустым не затираем.
+    private func stepValues(base: Date, slots: Int, now: Date) async -> [Double] {
+        func read() async -> [Double] {
+            var out = [Double](repeating: 0, count: slots)
+            for s in (try? await statistics(steps, base, now, every: DateComponents(minute: 5), options: .cumulativeSum)) ?? [] {
+                let i = Int((s.startDate.timeIntervalSince(base) / 300).rounded(.down))
+                if i >= 0 && i < slots { out[i] = s.sumQuantity()?.doubleValue(for: .count()) ?? 0 }
+            }
+            return out
+        }
+        var v = await read()
+        let store = StepStore.shared
+        if store.isPoorer(v, base: base) || !v.contains(where: { $0 > 0 }) {
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            let again = await read()
+            if again.reduce(0, +) > v.reduce(0, +) { v = again }
+        }
+        return store.merge(v, base: base)
+    }
+
     func statistics(_ type: HKQuantityType, _ a: Date, _ b: Date, every: DateComponents,
                     options: HKStatisticsOptions) async throws -> [HKStatistics] {
         let d = HKStatisticsCollectionQueryDescriptor(
@@ -248,7 +269,8 @@ final class HealthService {
 
     /// Загружает 8 дней: день 0 — разгонный (для непрерывности уровня), 1…7 — отображаемая неделя, 7 — сегодня.
     /// Часы берут 2 дня (вчера и сегодня) и без пробежек за 90 дней.
-    func loadWeek(now: Date, cache: WorkoutCache, days: Int = 8, withRuns: Bool = true) async throws -> RawData {
+    /// `archive` — прошлая неделя для просмотра: кэш пульса текущей недели не трогаем.
+    func loadWeek(now: Date, cache: WorkoutCache, days: Int = 8, withRuns: Bool = true, archive: Bool = false) async throws -> RawData {
         let cal = Calendar.current
         let base = cal.date(byAdding: .day, value: -(days - 1), to: cal.startOfDay(for: now))!
         let slots = days * 288
@@ -256,9 +278,9 @@ final class HealthService {
 
         // Пульс: старые дни берём из кэша, из Здоровья читаем только то, чего в кэше нет
         let hrCache = HRSlotCache.shared
-        let hrFrom = hrCache.readFrom(base: base)
+        let hrFrom = archive ? base : hrCache.readFrom(base: base)
         async let hrS = quantitySamples(heartRate, hrFrom, now)
-        async let stepStats = statistics(steps, base, now, every: DateComponents(minute: 5), options: .cumulativeSum)
+        async let stepS = stepValues(base: base, slots: slots, now: now)
         async let hrvS = hrvValues(base.addingTimeInterval(-43200), now)
         async let sleepS = categorySamples(sleep, base.addingTimeInterval(-43200), now)
         async let respS = quantitySamples(respiratory, base, now)
@@ -281,13 +303,9 @@ final class HealthService {
         for i in 0..<min(firstFresh, slots) {
             hrSlots[i] = hrCache.value(at: base.addingTimeInterval(TimeInterval(i * 300)))
         }
-        hrCache.store(base: base, slots: hrSlots, stableUntil: now.addingTimeInterval(-HRSlotCache.settle))
+        if !archive { hrCache.store(base: base, slots: hrSlots, stableUntil: now.addingTimeInterval(-HRSlotCache.settle)) }
 
-        var stepSlots = [Double](repeating: 0, count: slots)
-        for s in try await stepStats {
-            let i = minute(s.startDate) / 5
-            if i >= 0 && i < slots { stepSlots[i] = s.sumQuantity()?.doubleValue(for: .count()) ?? 0 }
-        }
+        let stepSlots = await stepS
 
         var hourDist = [Double](repeating: 0, count: days * 24), hourFl = [Double](repeating: 0, count: days * 24)
         for s in (try? await distStats) ?? [] {
@@ -410,6 +428,16 @@ final class HealthService {
             if let a = hrvNight[k], !a.isEmpty { days[k].hrv = mean(a) }
             else if let a = hrvDay[k], !a.isEmpty { days[k].hrv = mean(a) }
         }
+
+        // Средний пульс за ночь (по целым часам сна) за последние недели — норма для качества сна и проверка пульса покоя
+        let hrStart = max(dStart, cal.date(byAdding: .day, value: -45, to: today)!).addingTimeInterval(-6 * 3600)
+        var nightHR: [Int: [Double]] = [:]
+        for s in (try? await statistics(heartRate, hrStart, now, every: DateComponents(hour: 1), options: .discreteAverage)) ?? [] {
+            guard let v = s.averageQuantity()?.doubleValue(for: bpm) else { continue }
+            let k = dayIndex(s.startDate.addingTimeInterval(3 * 3600))
+            if let sp = nightSpan[k], s.startDate >= sp.0, s.endDate <= sp.1 { nightHR[k, default: []].append(v) }
+        }
+        for (k, v) in nightHR where v.count >= 2 { days[k].hrNight = mean(v) }
 
         // Тренировки: поминутный пульс, кэшируются
         var loads: [LoadWorkout] = []
@@ -870,6 +898,55 @@ final class LoadCache {
         items = items.filter { $0.value.start > cutoff }
         if let d = try? JSONEncoder().encode(items) { try? d.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) }
         dirty = false
+    }
+}
+
+/// Шаги по 5 минут за последние две недели — на случай пустого ответа HealthKit
+final class StepStore {
+    static let shared = StepStore()
+    private static let keepDays = 14
+    private var days: [Int: [Double]] = [:]   // полночь (секунды Unix) → 288 слотов
+    private let lock = NSLock()
+    private let url: URL = {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("steps-v1.json")
+    }()
+
+    init() {
+        if let d = try? Data(contentsOf: url), let v = try? JSONDecoder().decode([Int: [Double]].self, from: d) { days = v }
+    }
+
+    private static func key(_ base: Date, _ k: Int) -> Int { Int(base.timeIntervalSince1970) + k * 86400 }
+    /// Новый ответ заметно беднее сохранённого: меньше половины шагов. Небольшое уменьшение — нормальная чистка дублей.
+    private static func poorer(_ new: [Double], than old: [Double]) -> Bool {
+        let o = old.reduce(0, +)
+        return o >= 200 && new.reduce(0, +) < 0.5 * o
+    }
+
+    func isPoorer(_ v: [Double], base: Date) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return (0..<(v.count / 288)).contains { k in
+            days[Self.key(base, k)].map { Self.poorer(Array(v[(k * 288)..<(k * 288 + 288)]), than: $0) } ?? false
+        }
+    }
+
+    /// Запоминает прочитанные дни и возвращает ряд, где пустые дни заменены сохранёнными
+    func merge(_ v: [Double], base: Date) -> [Double] {
+        lock.lock()
+        var out = v
+        let cutoff = Int(Date().timeIntervalSince1970) - Self.keepDays * 86400
+        let before = days
+        for k in 0..<(v.count / 288) {
+            let r = (k * 288)..<(k * 288 + 288), key = Self.key(base, k), fresh = Array(v[r])
+            if let old = days[key], Self.poorer(fresh, than: old) { out.replaceSubrange(r, with: old) }
+            else if key > cutoff, fresh.contains(where: { $0 > 0 }) { days[key] = fresh }
+        }
+        days = days.filter { $0.key > cutoff }
+        let data = days == before ? nil : try? JSONEncoder().encode(days)
+        lock.unlock()
+        if let data { try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) }
+        return out
     }
 }
 

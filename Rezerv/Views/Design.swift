@@ -153,7 +153,7 @@ struct DayMiniHeader: ViewModifier {
     private var label: String {
         let k = model.selectedDay
         let d = model.dayDate(k)
-        let date = (k == 7 ? tr("Сегодня", "Today") : Fmt.dayShort(d)) + ", " + d.formatted(.dateTime.day().month(.abbreviated).locale(Fmt.loc))
+        let date = (model.isToday(k) ? tr("Сегодня", "Today") : Fmt.dayShort(d)) + ", " + d.formatted(.dateTime.day().month(.abbreviated).locale(Fmt.loc))
         guard let extra, !extra.isEmpty else { return date }
         return date + " · " + extra
     }
@@ -184,7 +184,7 @@ struct DayStrip: View {
                     withAnimation(.easeInOut(duration: 0.2)) { model.selectedDay = k }
                 } label: {
                     VStack(spacing: 1) {
-                        Text(k == 7 ? tr("Сег", "Tod") : Fmt.dayShort(d)).font(.system(size: 10))
+                        Text(model.isToday(k) ? tr("Сег", "Tod") : Fmt.dayShort(d)).font(.system(size: 10))
                             .foregroundStyle(sel ? Color.white.opacity(0.9) : .secondary)
                         Text(Fmt.dayNum(d)).font(.footnote.weight(.semibold)).monospacedDigit()
                             .foregroundStyle(sel ? Color.white : .primary)
@@ -223,7 +223,7 @@ struct DayStrip: View {
                         }
                         .frame(width: 10, height: 60)
                         .padding(.bottom, 4)
-                        Text(k == 7 ? tr("Сег", "Tod") : Fmt.dayShort(d)).font(.caption2)
+                        Text(model.isToday(k) ? tr("Сег", "Tod") : Fmt.dayShort(d)).font(.caption2)
                             .foregroundStyle(sel ? Palette.accent : .secondary)
                         Text(Fmt.dayNum(d)).font(.subheadline.weight(.semibold))
                             .foregroundStyle(sel ? Palette.accent : .primary)
