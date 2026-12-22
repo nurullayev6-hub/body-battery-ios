@@ -44,8 +44,8 @@ enum AnalysisExport {
         func night(endingOn k: Int) -> Night? { k >= 0 && k < result.nights.count ? result.nights[k] : nil }
 
         /// Расчёт окна без AppModel (для выгрузки истории)
-        static func compute(raw: RawData, profile P: Profile, endMinute: Int) -> Input {
-            let res = EnergyEngine.compute(raw, profile: P, endMinute: endMinute)
+        static func compute(raw: RawData, profile P: Profile, norms: EnergyNorms, endMinute: Int) -> Input {
+            let res = EnergyEngine.compute(raw, profile: P, norms: norms, endMinute: endMinute)
             let wos = raw.workouts.filter { $0.start >= 1440 && $0.end <= endMinute }
                 .map { ($0, WorkoutEngine.analyze($0, profile: P)) }
             let runs = raw.allWorkouts.map { w in
@@ -99,7 +99,7 @@ enum AnalysisExport {
                     "reserve": pts.map { r1($0.level) },
                     "stress": pts.map { int($0.stress) },
                     "state": pts.map { kindCode[$0.kind] ?? "-" }.joined(),
-                    "stateLegend": "S sleep, R rest, L/M/H stress low/med/high, A activity, - no data",
+                    "stateLegend": "S sleep, R calm, L/M/H stress low/med/high, A movement or workout, - no heart rate",
                 ] as [String: Any]
             }
             if let n = m.night(endingOn: k) {

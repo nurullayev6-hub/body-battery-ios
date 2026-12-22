@@ -93,8 +93,8 @@ struct StepsView: View {
             if d.walkMinutes > 0 {
                 Text(tr("Шагов в эти отрезки: \(Fmt.int(d.walkSteps)).", "Steps in these stretches: \(Fmt.int(d.walkSteps)).")).font(.caption).foregroundStyle(.secondary)
             }
-            Text(tr("Резерв считает ходьбу активностью, когда за 5 минут больше \(Int(EnergyConfig.walkStepsPerSlot)) шагов (около 60 в минуту), даже если тренировка не записана. Расход растёт с пульсом: спокойная прогулка стоит немного, быстрый шаг в горку — заметно больше. Медленные шаги по дому считаются обычным бодрствованием.",
-                    "The reserve counts walking as activity when there are more than \(Int(EnergyConfig.walkStepsPerSlot)) steps in 5 minutes (about 60 per minute), even without a recorded workout. Drain grows with heart rate: an easy stroll costs little, a brisk uphill walk much more. Slow steps around the house count as ordinary waking time."))
+            Text(tr("Резерв считает ходьбу активностью, когда за 5 минут больше \(Int(EnergyConfig.walkStepsPerSlot)) шагов, даже если тренировка не записана. Расход растёт с пульсом: спокойная прогулка стоит немного, быстрый шаг в горку — заметно больше. Неспешные шаги по дому тратят немного и не считаются стрессом.",
+                    "The reserve counts walking as activity when there are more than \(Int(EnergyConfig.walkStepsPerSlot)) steps in 5 minutes, even without a recorded workout. Drain grows with heart rate: an easy stroll costs little, a brisk uphill walk much more. Slow steps around the house cost a little and do not count as stress."))
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -179,7 +179,7 @@ struct StepsDay {
         for h in 0..<24 {
             let a = (k * 1440 + h * 60) / 5
             let st = (a..<(a + 12)).reduce(0.0) { $0 + ($1 < raw.steps.count ? raw.steps[$1] : 0) }
-            for i in a..<(a + 12) where i < raw.steps.count && raw.steps[i] >= EnergyConfig.walkStepsPerSlot { active += 5 }
+            for i in a..<(a + 12) where i < raw.steps.count && raw.steps[i] >= 300 { active += 5 }
             let hi = k * 24 + h
             let m = hi < raw.hourDistance.count ? raw.hourDistance[hi] : 0
             if hi < raw.hourFlights.count { fl += raw.hourFlights[hi] }
@@ -196,8 +196,7 @@ struct StepsDay {
         }
         if let s = model.summary(day: k) {
             for p in s.points where p.kind == .activity {
-                let inWo = raw.workouts.contains { p.m >= $0.start && p.m < $0.end + EnergyConfig.postWorkoutMin }
-                if inWo { d.workoutMinutes += 5; d.workoutDrain += p.parts.activity }
+                if p.workout { d.workoutMinutes += 5; d.workoutDrain += p.parts.activity }
                 else { d.walkMinutes += 5; d.walkDrain += p.parts.activity; d.walkSteps += p.steps }
             }
         }

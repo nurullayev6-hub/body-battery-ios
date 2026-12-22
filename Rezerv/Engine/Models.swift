@@ -74,6 +74,9 @@ struct WorkoutRecord: Identifiable, Codable, Equatable {
     var pauses: [[Double]]? = nil    // паузы, секунды от старта: [[начало, конец], …]
 
     var duration: Int { max(1, end - start) }
+    var isWalk: Bool { symbol == "figure.walk" || symbol == "figure.hiking" }
+    /// Тренировка от 10 минут расходует запас как нагрузка; прогулки считаются по шагам
+    var drainsAsWorkout: Bool { duration >= EnergyConfig.minWorkoutMin && !isWalk }
 }
 
 /// Точка маршрута: широта, долгота, секунда от начала тренировки
@@ -129,8 +132,8 @@ enum ActivityKind: String, Codable {
 }
 
 struct EnergyParts: Codable, Equatable {
-    var sleep = 0.0, rest = 0.0, base = 0.0, stress = 0.0, activity = 0.0
-    var total: Double { sleep + rest + base + stress + activity }
+    var sleep = 0.0, base = 0.0, stress = 0.0, activity = 0.0
+    var total: Double { sleep + base + stress + activity }
 }
 
 struct EnergyPoint: Codable, Equatable {
@@ -143,6 +146,8 @@ struct EnergyPoint: Codable, Equatable {
     var stress: Int?
     var level: Double
     var parts: EnergyParts
+    /// Слот внутри тренировки или в первые 20 минут после неё
+    var workout = false
 }
 
 struct SleepScoreComponent: Identifiable {
@@ -230,6 +235,7 @@ struct DailyHealth: Codable, Equatable {
     var steps: Double?        // шаги за день
     var distance: Double?     // ходьба и бег за день, м
     var flights: Double?      // пройдено этажей
+    var hrNight: Double? = nil // средний пульс за ночь
 }
 
 struct TrainingHistory {

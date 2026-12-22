@@ -68,8 +68,8 @@ struct EnergyView: View {
 
     private func balance(_ s: DaySummary) -> some View {
         Card(title: tr("Откуда заряд и куда ушло", "Where energy came from and went"), subtitle: tr("Единицы резерва за день", "Reserve units for the day")) {
-            let colors: [Color] = [Palette.sleep, Palette.rest, .gray, Palette.med, Palette.activity]
-            let names = [tr("Сон", "Sleep"), tr("Спокойный отдых", "Calm rest"), tr("Бодрствование", "Being awake"), tr("Стресс", "Stress"), tr("Движение", "Movement")]
+            let colors: [Color] = [Palette.sleep, .gray, Palette.med, Palette.activity]
+            let names = [tr("Сон", "Sleep"), tr("Бодрствование", "Being awake"), tr("Стресс", "Stress"), tr("Движение", "Movement")]
             let top = max(1, s.bySource.map { abs($0.1) }.max() ?? 1)
             VStack(spacing: 10) {
                 ForEach(Array(s.bySource.enumerated()), id: \.offset) { i, item in

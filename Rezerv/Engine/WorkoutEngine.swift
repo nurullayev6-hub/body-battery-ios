@@ -189,7 +189,11 @@ enum WorkoutEngine {
 
 // MARK: - VO2max (метод «пульс–скорость»)
 
-/// Кислородная стоимость бега, мл/кг/мин; v в м/мин (Daniels & Gilbert, 1979)
+/// Кислородная стоимость бега по ровному, мл/кг/мин; v в м/мин (ACSM). На спокойном темпе точнее уравнения Дэниелса,
+/// которое занижало VO2max по лёгким пробежкам.
+func acsmRunningVO2(_ v: Double) -> Double { 0.2 * v + 3.5 }
+
+/// Кислородная стоимость бега в забеге, мл/кг/мин; v в м/мин (Daniels & Gilbert, 1979) — для прогнозов и VDOT
 func vo2ForSpeed(_ v: Double) -> Double { -4.60 + 0.182258 * v + 0.000104 * v * v }
 
 struct VO2Point {
@@ -230,7 +234,7 @@ enum VO2Engine {
                 let cv = sqrt(mean(win.map { ($0 - sp) * ($0 - sp) })) / sp
                 let x = (hr - P.restingHR) / hrr
                 let ok = cv < maxCV && x >= minHRR && x <= maxHRR && sp >= minSpeed
-                let vo2 = vo2ForSpeed(sp * 60) + 0.9 * sp * 60 * (grade > 0 ? grade : grade * 0.5)
+                let vo2 = acsmRunningVO2(sp * 60) + 0.9 * sp * 60 * (grade > 0 ? grade : grade * 0.5)
                 pts.append(VO2Point(t: t, hr: hr, x: x, speed: sp, vo2: vo2, ok: ok, est: ok ? (vo2 - 3.5) / x + 3.5 : nil))
             }
         }

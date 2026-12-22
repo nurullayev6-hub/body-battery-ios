@@ -81,6 +81,28 @@ final class AppModel: ObservableObject {
         if !authorized { state = .needsAccess }
     }
 
+    // MARK: Личные нормы
+
+    /// Ночные HRV и пульс за месяц и сон по дням — для запаса. Хранятся на телефоне, чтобы число не прыгало,
+    /// пока годовая история ещё загружается.
+    private(set) var norms = EnergyNorms()
+    private static let normsKey = "energyNorms"
+
+    private func updateNorms(_ h: TrainingHistory) -> Bool {
+        let n = EnergyNorms(days: patched(h).days)
+        guard n != norms else { return false }
+        norms = n
+        if let d = try? JSONEncoder().encode(n) { UserDefaults.standard.set(d, forKey: Self.normsKey) }
+        return true
+    }
+
+    /// Самый высокий пульс, подтверждённый двумя пробежками за год
+    private static let runMaxKey = "runMaxHR"
+    private var runMaxHR: Double {
+        get { UserDefaults.standard.double(forKey: Self.runMaxKey) }
+        set { UserDefaults.standard.set(newValue, forKey: Self.runMaxKey) }
+    }
+
     func connect() async {
         guard HealthService.isAvailable else { state = .failed(tr("Apple Health недоступно на этом устройстве", "Apple Health is not available on this device")); return }
         do {
@@ -114,7 +136,10 @@ final class AppModel: ObservableObject {
            now.timeIntervalSince(last) < Self.backgroundInterval { return }
         refreshing = true
         defer { refreshing = false }
-        if raw == nil { state = .loading }
+        if raw == nil {
+            state = .loading
+            if let d = UserDefaults.standard.data(forKey: Self.normsKey), let n = try? JSONDecoder().decode(EnergyNorms.self, from: d) { norms = n }
+        }
         let today = Calendar.current.startOfDay(for: now)
         do {
             let hs = HealthService.shared
@@ -123,6 +148,7 @@ final class AppModel: ObservableObject {
             if force || profileDay != today {
                 if var p = await hs.loadProfileChecked(now: now) {
                     p.lthr = autoProfile.lthr   // оценка порога по тренировкам считается ниже, по истории
+                    p.maxHR = max(p.maxHR, runMaxHR)
                     autoProfile = p
                     profileDay = today
                     Self.saveProfile(p)
@@ -156,7 +182,22 @@ final class AppModel: ObservableObject {
             }
             // История грузится раз в день, а шаги, дистанция и этажи за неделю — свежие из недельной выборки
             // и сон последних ночей — из расчёта сна: история могла загрузиться посреди ночи, и сон в ней неполный
-            if var h = history { freshenActivity(&h, from: r); history = patched(h) }
+            var stale = false   // запас посчитан по старым нормам или профилю — пересчитаем
+            if var h = history {
+                freshenActivity(&h, from: r)
+                history = patched(h)
+                stale = updateNorms(h)
+            }
+            // Максимальный пульс по пробежкам: программа находит его сама, вручную заданный важнее
+            if let h = history {
+                let top = Self.estimateMaxHR(h) ?? 0
+                if top != runMaxHR { runMaxHR = top }
+                if top > autoProfile.maxHR {
+                    autoProfile.maxHR = top
+                    Self.saveProfile(autoProfile)
+                    if overrideMaxHR <= 0 { profile.maxHR = top; stale = true }
+                }
+            }
             // Пульс на пороге по тренировкам (если не задан вручную): 88% от максимального занижал порог,
             // и лёгкий бег с футболом попадали в «тяжёлую» зону
             if let h = history, let est = Self.estimateLTHR(h, profile: profile), abs(est - autoProfile.lthr) >= 1 {
@@ -164,6 +205,7 @@ final class AppModel: ObservableObject {
                 Self.saveProfile(autoProfile)
                 if overrideLTHR <= 0 { profile.lthr = est }
             }
+            if stale { await recomputeAsync() }
             await recomputeTrainingAsync()
             // Готовые цифры — на часы
             PhoneWatchLink.shared.send(self)
@@ -187,6 +229,24 @@ final class AppModel: ObservableObject {
         return try? JSONDecoder().decode(Profile.self, from: d)
     }
 
+    /// Максимальный пульс по пробежкам за год: самая высокая минута, у которой есть похожая соседняя (разница до 5 ударов,
+    /// скачки датчика не считаются) и которую подтверждает ещё одна пробежка с пиком не ниже чем на 5 ударов.
+    static func estimateMaxHR(_ h: TrainingHistory) -> Double? {
+        var peaks: [Int] = []
+        for w in h.workouts where w.group == .run {
+            var top = 0
+            for i in w.hr.indices where w.hr[i] > top && w.hr[i] <= 220 {
+                let v = w.hr[i]
+                let near = [i - 1, i + 1].contains { j in w.hr.indices.contains(j) && w.hr[j] > 0 && abs(w.hr[j] - v) <= 5 }
+                if near { top = v }
+            }
+            if top > 0 { peaks.append(top) }
+        }
+        peaks.sort(by: >)
+        for (a, b) in zip(peaks, peaks.dropFirst()) where a - b <= 5 { return Double(a) }
+        return nil
+    }
+
     /// Порог (LTHR) по пробежкам за 180 дней: лучший средний пульс за 30 минут подряд × 0,98
     /// (у Фрила LTHR — средний пульс последних 20 минут 30-минутного теста; забег на 10 км – полумарафон близок к нему).
     /// Если тяжёлых пробежек не было (лучшие 30 минут ниже 88% максимума) — оценки нет, остаётся 88% от максимального.
@@ -207,7 +267,7 @@ final class AppModel: ObservableObject {
 
     func recompute() {
         guard let raw else { return }
-        let res = EnergyEngine.compute(raw, profile: profile, endMinute: endMinute)
+        let res = EnergyEngine.compute(raw, profile: profile, norms: norms, endMinute: endMinute)
         result = res
         workouts = raw.workouts
             .filter { $0.start >= 1440 && $0.end <= endMinute }
@@ -251,9 +311,9 @@ final class AppModel: ObservableObject {
     /// То же, что recompute(), но тяжёлые расчёты идут не в главном потоке, чтобы экран не подтормаживал
     private func recomputeAsync() async {
         guard let raw else { return }
-        let profile = self.profile, endMinute = self.endMinute
+        let profile = self.profile, endMinute = self.endMinute, norms = self.norms
         let out = await Task.detached(priority: .userInitiated) { () -> (EnergyResult, [(WorkoutRecord, WorkoutAnalysis)], [RunVO2]) in
-            let res = EnergyEngine.compute(raw, profile: profile, endMinute: endMinute)
+            let res = EnergyEngine.compute(raw, profile: profile, norms: norms, endMinute: endMinute)
             let ws = raw.workouts
                 .filter { $0.start >= 1440 && $0.end <= endMinute }
                 .map { ($0, WorkoutEngine.analyze($0, profile: profile)) }
@@ -298,6 +358,7 @@ final class AppModel: ObservableObject {
                 let dayVals = raw.hrv.filter { $0.t >= k * 1440 && $0.t < k * 1440 + 600 }.map(\.value)
                 h.days[i].hrv = dayVals.isEmpty ? nil : mean(dayVals)
             }
+            if let n, n.hrMin != nil { h.days[i].hrNight = n.hrAvg }
             if h.days[i].rhr == nil, k < raw.restingHR.count { h.days[i].rhr = raw.restingHR[k] }
             // сон недели всегда берём из свежего расчёта: та же очистка, что и в истории, но без устаревания
             if let n, n.asleep >= 60 {

@@ -237,7 +237,8 @@ struct ReadinessView: View {
             VStack(spacing: 16) {
                 DayStrip(compact: true)
                 if let s = snap, s.readiness != nil {
-                    TodayView.readinessCard(s.readiness)
+                    // сегодня — оценка «сейчас», с учётом тренировок после пробуждения (то же число, что на «Сегодня»)
+                    TodayView.readinessCard(model.selectedDay == 7 ? rep.readiness ?? s.readiness : s.readiness)
                     ReadinessTipsCard(tips: ReadinessTip.make(s))
                 } else if model.selectedDay == 7 {
                     TodayView.readinessCard(rep.readiness)
